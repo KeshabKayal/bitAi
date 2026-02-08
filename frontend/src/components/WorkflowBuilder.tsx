@@ -1,12 +1,33 @@
 import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { IoCheckmarkCircle, IoFolderOpen, IoTime } from 'react-icons/io5';
-import { Workflow, X, Play, Loader2, Sparkles, CheckCircle2, AlertTriangle, Search, FileText, Globe, Palette, FileUp } from 'lucide-react';
+import { Workflow, X, Play, Loader2, Sparkles, CheckCircle2, AlertTriangle, Search, FileText, Globe, Palette, FileUp, Copy, Check } from 'lucide-react';
 import type { WorkflowStep, WorkflowResult, Agent } from '../types';
 import type { WalletState } from '../types';
 import { api } from '../services/api';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+
+
+const CopyButton = ({ text }: { text: string }) => {
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = async () => {
+    await navigator.clipboard.writeText(text);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  return (
+    <button
+      onClick={handleCopy}
+      className="p-1.5 hover:bg-white/10 rounded-lg transition-colors"
+      title="Copy to clipboard"
+    >
+      {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5 text-gray-400" />}
+    </button>
+  );
+};
 
 const SERVICE_CONFIGS = {
   scraper: { icon: Search, name: 'Web Scraper', gradient: 'from-blue-500 to-cyan-500', price: 0.02, placeholder: 'Enter URL to scrape...' },
@@ -380,8 +401,13 @@ export function WorkflowBuilder({ wallet, refreshBalance }: Omit<WorkflowBuilder
                     Agent: {step.agentWallet.slice(0, 10)}...{step.agentWallet.slice(-8)}
                   </div>
                   {step.output !== null && step.output !== undefined && (
-                    <div className="mt-2 glass rounded-lg p-3 text-sm text-gray-300 max-h-48 overflow-y-auto">
-                      {typeof step.output === 'object' ? JSON.stringify(step.output, null, 2) : String(step.output)}
+                    <div className="mt-2 relative group">
+                      <div className="glass rounded-lg p-3 text-sm text-gray-300 max-h-48 overflow-y-auto pr-8">
+                        {typeof step.output === 'object' ? JSON.stringify(step.output, null, 2) : String(step.output)}
+                      </div>
+                      <div className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                        <CopyButton text={typeof step.output === 'object' ? JSON.stringify(step.output, null, 2) : String(step.output)} />
+                      </div>
                     </div>
                   )}
                 </div>
