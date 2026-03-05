@@ -1,5 +1,5 @@
 from agents.base_agent import BaseAgent
-
+##translator agent
 class TranslatorAgent(BaseAgent):
     def __init__(self):
         # Name, Service Type, Price (per 100 words)
