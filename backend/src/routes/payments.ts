@@ -72,6 +72,7 @@ router.post('/settle/confirm', async (req: Request, res: Response) => {
                 channel_id: channel.channelId,
                 status: channel.status,
                 nonce: channel.nonce,
+                close_tx_hash: channel.settleTxHash,
                 final_balances: {
                     [channel.agentA]: channel.balanceA,
                     [channel.agentB]: channel.balanceB,

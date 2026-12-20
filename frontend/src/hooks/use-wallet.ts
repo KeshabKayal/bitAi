@@ -1,21 +1,8 @@
 import { useState, useCallback, useEffect } from 'react';
 import { BrowserProvider, formatEther } from 'ethers';
 import { api } from '../services/api';
+import { ensureChain, getPlatformConfig } from '../services/channel';
 import type { WalletChannel, WalletState } from '../types';
-
-// Base Sepolia Testnet Configuration
-const BASE_SEPOLIA_CHAIN_ID = '0x14a34'; // 84532 in hex
-const BASE_SEPOLIA_CONFIG = {
-    chainId: BASE_SEPOLIA_CHAIN_ID,
-    chainName: 'Base Sepolia',
-    nativeCurrency: {
-        name: 'Ethereum',
-        symbol: 'ETH',
-        decimals: 18,
-    },
-    rpcUrls: ['https://sepolia.base.org'],
-    blockExplorerUrls: ['https://sepolia.basescan.org'],
-};
 
 const WALLET_STORAGE_KEY = 'roguecapital_wallet_address';
 
@@ -31,32 +18,19 @@ export function useWallet() {
             isConnecting: false,
             isRefreshing: false,
             error: null,
-            network: savedAddress ? 'Base Sepolia' : null,
+            network: null,
         };
     });
 
-    const switchToBaseSepolia = useCallback(async (): Promise<boolean> => {
-        if (!window.ethereum) return false;
-
+    // Switch to the chain the backend's PaymentChannel contract is on (Base Sepolia, or Anvil locally)
+    const switchToPlatformChain = useCallback(async (): Promise<string | null> => {
+        if (!window.ethereum) return null;
         try {
-            await window.ethereum.request({
-                method: 'wallet_switchEthereumChain',
-                params: [{ chainId: BASE_SEPOLIA_CHAIN_ID }],
-            });
-            return true;
-        } catch (switchError: unknown) {
-            if (switchError && typeof switchError === 'object' && 'code' in switchError && switchError.code === 4902) {
-                try {
-                    await window.ethereum.request({
-                        method: 'wallet_addEthereumChain',
-                        params: [BASE_SEPOLIA_CONFIG],
-                    });
-                    return true;
-                } catch {
-                    return false;
-                }
-            }
-            return false;
+            const cfg = await getPlatformConfig();
+            await ensureChain(cfg);
+            return cfg.chainName;
+        } catch {
+            return null;
         }
     }, []);
 
@@ -100,12 +74,13 @@ export function useWallet() {
 
                 if (accounts && accounts.length > 0 && accounts[0].toLowerCase() === savedAddress.toLowerCase()) {
                     const data = await fetchWalletData(savedAddress);
+                    const cfg = await getPlatformConfig().catch(() => null);
                     setWallet(prev => ({
                         ...prev,
                         address: savedAddress,
                         ethBalance: data.ethBalance,
                         channels: data.channels,
-                        network: 'Base Sepolia',
+                        network: cfg?.chainName ?? null,
                     }));
                 } else {
                     localStorage.removeItem(WALLET_STORAGE_KEY);
@@ -175,9 +150,9 @@ export function useWallet() {
         setWallet(prev => ({ ...prev, isConnecting: true, error: null }));
 
         try {
-            const switched = await switchToBaseSepolia();
-            if (!switched) {
-                throw new Error('Please switch to Base Sepolia network to continue');
+            const network = await switchToPlatformChain();
+            if (!network) {
+                throw new Error('Please switch your wallet to the network shown on the site to continue');
             }
 
             const accounts = await window.ethereum.request({
@@ -190,7 +165,7 @@ export function useWallet() {
 
             const address = accounts[0];
 
-            const message = `Sign this message to verify your wallet ownership.\n\nNetwork: Base Sepolia\nTimestamp: ${Date.now()}`;
+            const message = `Sign this message to verify your wallet ownership.\n\nNetwork: ${network}\nTimestamp: ${Date.now()}`;
 
             const signature = await window.ethereum.request({
                 method: 'personal_sign',
@@ -218,7 +193,7 @@ export function useWallet() {
                 isConnecting: false,
                 isRefreshing: false,
                 error: null,
-                network: 'Base Sepolia',
+                network,
             });
         } catch (err) {
             const errorMessage = err instanceof Error ? err.message : 'Failed to connect wallet';
@@ -228,7 +203,7 @@ export function useWallet() {
                 error: errorMessage,
             }));
         }
-    }, [switchToBaseSepolia, fetchWalletData]);
+    }, [switchToPlatformChain, fetchWalletData]);
 
     const refreshBalance = useCallback(async () => {
         if (!wallet.address || !window.ethereum) return;

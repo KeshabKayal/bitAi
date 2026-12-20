@@ -3,7 +3,9 @@ import { motion } from 'framer-motion';
 import { Wallet, ArrowUpRight, Clock, CheckCircle, XCircle, FileText, Globe, Search, Palette, Bot, Trash2, CreditCard } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { api, fromWei } from '../services/api';
+import { api } from '../services/api';
+import { formatWei } from '../services/channel';
+import { GasSavings } from './GasSavings';
 import type { Transaction, WalletState } from '../types';
 
 interface Props {
@@ -147,7 +149,7 @@ export function PaymentDashboard({ wallet }: Props) {
           { label: 'ETH Balance', value: parseFloat(wallet.ethBalance).toFixed(4), color: 'from-blue-500 to-cyan-500' },
           { label: 'Total Spent', value: `$${totalSpent.toFixed(4)} `, color: 'from-yellow-500 to-amber-500' },
           { label: 'Successful Runs', value: successCount, color: 'from-emerald-500 to-teal-500' },
-          { label: 'Active Channels', value: wallet.channels.length, color: 'from-orange-500 to-red-500' },
+          { label: 'Open Channels', value: wallet.channels.filter(c => c.status === 'open').length, color: 'from-orange-500 to-red-500' },
         ].map((stat, index) => (
           <motion.div
             key={stat.label}
@@ -156,13 +158,16 @@ export function PaymentDashboard({ wallet }: Props) {
             transition={{ delay: 0.1 + index * 0.05 }}
             className="glass rounded-2xl p-5 text-center hover-glow"
           >
-            <div className={`text - 3xl font - bold bg - gradient - to - r ${stat.color} bg - clip - text text - transparent`}>
+            <div className={`text-3xl font-bold bg-gradient-to-r ${stat.color} bg-clip-text text-transparent`}>
               {stat.value}
             </div>
             <div className="text-sm text-gray-400 mt-1 uppercase tracking-wider">{stat.label}</div>
           </motion.div>
         ))}
       </motion.div>
+
+      {/* Measured gas: individual transfers vs one channel */}
+      <GasSavings />
 
       {/* View Tabs */}
       <motion.div
@@ -176,7 +181,7 @@ export function PaymentDashboard({ wallet }: Props) {
             key={tab.id}
             onClick={() => setActiveView(tab.id)}
             className={`
-              relative px - 5 py - 2.5 rounded - xl transition - all duration - 300
+              relative px-5 py-2.5 rounded-xl transition-all duration-300
               ${activeView === tab.id
                 ? 'bg-gradient-to-r from-yellow-400 via-amber-500 to-orange-500 text-black font-semibold'
                 : 'glass text-gray-400 hover:text-white hover:bg-white/5'
@@ -239,7 +244,7 @@ export function PaymentDashboard({ wallet }: Props) {
                         onClick={() => setExpandedEntry(isExpanded ? null : entry.id)}
                       >
                         <div className="flex items-center gap-3">
-                          <div className={`w - 10 h - 10 rounded - lg bg - gradient - to - br ${gradient} flex items - center justify - center`}>
+                          <div className={`w-10 h-10 rounded-lg bg-gradient-to-br ${gradient} flex items-center justify-center`}>
                             <Icon className="w-5 h-5 text-white" />
                           </div>
                           <div>
@@ -257,7 +262,7 @@ export function PaymentDashboard({ wallet }: Props) {
                           </div>
                         </div>
                         <div className="text-right">
-                          <div className={`font - semibold ${entry.success ? 'text-emerald-400' : 'text-red-400'} `}>
+                          <div className={`font-semibold ${entry.success ? 'text-emerald-400' : 'text-red-400'} `}>
                             {entry.success ? `$${entry.cost.toFixed(4)} ` : 'Failed'}
                           </div>
                           {entry.success && (
@@ -340,7 +345,7 @@ export function PaymentDashboard({ wallet }: Props) {
                       className="glass rounded-xl p-4 flex items-center justify-between hover:bg-white/5 transition-colors"
                     >
                       <div className="flex items-center gap-3">
-                        <div className={`w - 10 h - 10 rounded - lg bg - gradient - to - br ${gradient} flex items - center justify - center`}>
+                        <div className={`w-10 h-10 rounded-lg bg-gradient-to-br ${gradient} flex items-center justify-center`}>
                           <Icon className="w-5 h-5 text-white" />
                         </div>
                         <div>
@@ -348,15 +353,15 @@ export function PaymentDashboard({ wallet }: Props) {
                             {tx.serviceType?.replace('_', ' ') || 'Payment'}
                           </div>
                           <div className="text-xs text-gray-500 font-mono flex items-center gap-1">
-                            {tx.fromWallet?.slice(0, 6)}...
+                            {tx.from.slice(0, 6)}...
                             <ArrowUpRight className="w-3 h-3" />
-                            {tx.toWallet?.slice(0, 6)}...
+                            {tx.to.slice(0, 6)}...
                           </div>
                         </div>
                       </div>
                       <div className="text-right">
                         <div className="text-sm font-semibold text-yellow-400">
-                          {fromWei(tx.amount).toFixed(6)} ETH
+                          {formatWei(tx.amount)} ETH
                         </div>
                         <div className="text-xs text-gray-500">
                           {new Date(tx.createdAt).toLocaleString()}
@@ -380,7 +385,7 @@ export function PaymentDashboard({ wallet }: Props) {
         >
           <div className="p-6 border-b border-white/5">
             <h3 className="text-lg font-semibold">Payment Channels</h3>
-            <p className="text-sm text-gray-400">Your payment channels (off-chain ledger, funded by an on-chain deposit)</p>
+            <p className="text-sm text-gray-400">Your deposits in the PaymentChannel contract. Each run is paid with a signed voucher; closing pays the latest one and refunds the rest.</p>
           </div>
           <div className="p-6">
             {wallet.channels.length === 0 ? (
@@ -416,9 +421,9 @@ export function PaymentDashboard({ wallet }: Props) {
                     </div>
                     <div className="grid grid-cols-2 gap-3">
                       <div className="glass rounded-lg p-4">
-                        <div className="text-xs text-gray-500 uppercase tracking-wider">Your Balance</div>
+                        <div className="text-xs text-gray-500 uppercase tracking-wider">Refundable</div>
                         <div className="text-xl font-bold text-yellow-400 mt-1">
-                          {(channel.balance / 1e18).toFixed(4)} ETH
+                          {formatWei(channel.balance, 4)} ETH
                         </div>
                       </div>
                       <div className="glass rounded-lg p-4">

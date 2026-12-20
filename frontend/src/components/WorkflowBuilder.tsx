@@ -1,11 +1,13 @@
 import { useState, useEffect } from 'react';
 import { DemoBadge } from './DemoBadge';
 import { motion, AnimatePresence } from 'framer-motion';
-import { IoCheckmarkCircle, IoFolderOpen, IoTime } from 'react-icons/io5';
+import { IoFolderOpen } from 'react-icons/io5';
 import { Workflow, X, Play, Loader2, Sparkles, CheckCircle2, AlertTriangle, Search, FileText, Globe, Palette, FileUp, Copy, Check } from 'lucide-react';
 import type { WorkflowStep, WorkflowResult, Agent } from '../types';
 import type { WalletState } from '../types';
 import { api } from '../services/api';
+import { formatWei, runPaidWorkflow } from '../services/channel';
+import { toast } from 'react-hot-toast';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 
@@ -98,8 +100,8 @@ export function WorkflowBuilder({ wallet, refreshBalance }: Omit<WorkflowBuilder
       return;
     }
 
-    // Check for open payment channel
-    const openChannel = wallet.channels.find(ch => ch.status === 'open');
+    // Check for an open, unexpired payment channel
+    const openChannel = wallet.channels.find(ch => ch.status === 'open' && new Date(ch.expiresAt).getTime() > Date.now());
     if (!openChannel) {
       setError('No open payment channel! Please open a channel in the Wallet section before running workflows.');
       return;
@@ -117,24 +119,22 @@ export function WorkflowBuilder({ wallet, refreshBalance }: Omit<WorkflowBuilder
 
 
 
-      const response = await api.executeWorkflow({
-        orchestratorWallet: agents[0].wallet,
-        steps: workflowSteps,
-        userWallet: wallet.address,
-        channelId: openChannel.channelId
+      // Quote -> check -> sign an EIP-712 voucher (no gas) -> run. The backend verifies the
+      // voucher before any agent runs and only keeps it if the run succeeds.
+      const workflowResult = await runPaidWorkflow(wallet.address, openChannel.channelId, workflowSteps, (quote) => {
+        toast(`Sign a voucher for ${formatWei(quote.amount)} ETH in your wallet (no gas)`, { icon: '✍️' });
       });
 
-      if (response.data.success) {
-        setResult(response.data.data);
-        // Refresh wallet balance and channels to reflect changes
+      if (workflowResult.success) {
+        setResult(workflowResult);
         refreshBalance();
       } else {
-        setError(response.data.error || 'Workflow execution failed');
+        setError(`${workflowResult.error || 'Workflow execution failed'} (not charged)`);
       }
     } catch (err: unknown) {
       console.error('Workflow failed:', err);
-      const message = err instanceof Error ? err.message : 'Workflow execution failed';
-      setError(message);
+      const apiError = (err as { response?: { data?: { error?: string } } }).response?.data?.error;
+      setError(apiError || (err instanceof Error ? err.message : 'Workflow execution failed'));
     } finally {
       setExecuting(false);
     }
@@ -352,7 +352,7 @@ export function WorkflowBuilder({ wallet, refreshBalance }: Omit<WorkflowBuilder
             <div className="grid md:grid-cols-3 gap-6 mb-8">
               {[
                 { label: 'Steps Executed', value: result.steps.length, color: 'from-blue-500 to-cyan-500' },
-                { label: 'Total Cost (USDC)', value: `$${result.totalCost.toFixed(4)}`, color: 'from-emerald-500 to-teal-500' },
+                { label: result.charged === false ? 'Cost (demo run, free)' : 'Cost (list price)', value: `$${result.totalCost.toFixed(4)}`, color: 'from-emerald-500 to-teal-500' },
                 { label: 'Total Time', value: `${(result.totalDuration / 1000).toFixed(1)}s`, color: 'from-orange-500 to-red-500' },
               ].map((stat) => (
                 <div key={stat.label} className="glass rounded-xl p-5 text-center">
@@ -416,69 +416,40 @@ export function WorkflowBuilder({ wallet, refreshBalance }: Omit<WorkflowBuilder
               ))}
             </div>
 
-            {/* Settlement Status */}
+            {/* Payment */}
             {result.settlement && (
-              <div className={`mt-6 glass rounded-xl p-4 border ${result.settlement.autoSettled
-                ? 'border-emerald-500/30'
-                : result.settlement.status === 'open'
-                  ? 'border-blue-500/30'
-                  : 'border-yellow-500/30'
-                }`}>
+              <div className="mt-6 glass rounded-xl p-4 border border-blue-500/30">
                 <h3 className="text-lg font-semibold mb-2 flex items-center gap-2">
-                  {result.settlement.autoSettled ? <IoCheckmarkCircle className="w-5 h-5 text-emerald-400" /> : result.settlement.status === 'open' ? <IoFolderOpen className="w-5 h-5 text-blue-400" /> : <IoTime className="w-5 h-5 text-yellow-400" />}
+                  <IoFolderOpen className="w-5 h-5 text-blue-400" />
                   Payment Channel
                 </h3>
                 <div className="text-sm space-y-2">
-                  <div className="flex justify-between">
-                    <span className="text-gray-400">Status</span>
-                    <span className={
-                      result.settlement.status === 'settled_onchain' || result.settlement.status === 'settled_offchain'
-                        ? 'text-emerald-400'
-                        : result.settlement.status === 'open'
-                          ? 'text-blue-400'
-                          : 'text-yellow-400'
-                    }>
-                      {result.settlement.status === 'settled_onchain'
-                        ? 'Settled On-Chain'
-                        : result.settlement.status === 'settled_offchain'
-                          ? 'Settled Off-Chain'
-                          : result.settlement.status === 'open'
-                            ? 'Open (payments batched)'
-                            : result.settlement.status === 'pending'
-                              ? 'Pending Settlement'
-                              : result.settlement.status}
-                    </span>
-                  </div>
-                  {result.settlement.status === 'open' && (
-                    <div className="glass rounded-lg p-3 text-blue-300 text-xs">
-                      {result.steps.length} payment(s) recorded off-chain in this channel, with no gas per task.
-                      Close it from the Wallet page with one wallet signature.
+                  {result.charged === false ? (
+                    <div className="glass rounded-lg p-3 text-yellow-300 text-xs">
+                      This run used a demo response, so your signed voucher was discarded and nothing was charged.
                     </div>
-                  )}
-                  {result.settlement.txHash && (
-                    <div className="flex justify-between">
-                      <span className="text-gray-400">Tx Hash</span>
-                      <a
-                        href={result.settlement.explorerUrl || `https://sepolia.basescan.org/tx/${result.settlement.txHash}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-blue-400 hover:underline font-mono text-xs"
-                      >
-                        {result.settlement.txHash.slice(0, 16)}...
-                      </a>
-                    </div>
-                  )}
+                  ) : result.channel ? (
+                    <>
+                      <div className="flex justify-between">
+                        <span className="text-gray-400">Voucher</span>
+                        <span className="text-blue-400">#{result.channel.nonce} (signed off-chain, no gas)</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-gray-400">Spent on channel</span>
+                        <span className="text-gray-200">{formatWei(result.channel.balanceB)} of {formatWei(result.channel.deposit)} ETH</span>
+                      </div>
+                      <div className="glass rounded-lg p-3 text-blue-300 text-xs">
+                        Nothing was sent on-chain for this run. When you close the channel, one transaction pays the
+                        latest voucher and refunds the rest of your deposit.
+                      </div>
+                    </>
+                  ) : null}
                   <div className="flex justify-between">
                     <span className="text-gray-400">Channel</span>
                     <span className="font-mono text-xs text-gray-300">
                       {result.settlement.channelId.slice(0, 12)}...
                     </span>
                   </div>
-                  {result.settlement.error && (
-                    <div className="text-red-400 text-xs mt-1">
-                      Note: {result.settlement.error}
-                    </div>
-                  )}
                 </div>
               </div>
             )}

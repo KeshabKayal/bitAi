@@ -79,16 +79,58 @@ export interface WorkflowStepResult {
   output: unknown;
   cost: number;
   duration: number;
-  paymentTxId?: string;
   demo?: boolean;       // DEMO_MODE fallback because Gemini was unavailable (not charged)
   demoReason?: string;
 }
 
+export interface VoucherPayload {
+  cumulativeAmount: string; // wei
+  signature: string;        // EIP-712 signature by the channel payer
+}
+
 export interface ExecuteWorkflowRequest {
-  orchestratorWallet: string;
+  userWallet: string;
   steps: WorkflowStep[];
-  channelId?: string;
-  userWallet?: string;
+  channelId: string;
+  voucher: VoucherPayload;
+}
+
+export interface QuoteWorkflowRequest {
+  userWallet: string;
+  channelId: string;
+  steps: WorkflowStep[];
+}
+
+export interface VoucherTypedData {
+  domain: { name: string; version: string; chainId: number; verifyingContract: string };
+  types: { Voucher: { name: string; type: string }[] };
+  primaryType: 'Voucher';
+  message: { channelId: string; cumulativeAmount: string };
+}
+
+export interface WorkflowQuote {
+  previousAmount: string;   // wei already committed on the channel
+  amount: string;           // wei this run costs
+  cumulativeAmount: string; // previousAmount + amount: what the voucher authorizes in total
+  typedData: VoucherTypedData;
+  steps: { serviceType: string; agentWallet: string; priceUsd: number; priceWei: string }[];
+}
+
+export interface QuoteWorkflowResponse {
+  success: boolean;
+  data: WorkflowQuote;
+  error?: string;
+}
+
+export interface PlatformConfig {
+  platformWallet: string;
+  chainId: number;
+  chainName: string;
+  rpcUrl: string;
+  explorer: string;
+  channelContract: string;
+  channelDurationSeconds: number;
+  paymentsEnabled: boolean;
 }
 
 export interface WorkflowResult {
@@ -96,6 +138,8 @@ export interface WorkflowResult {
   steps: WorkflowStepResult[];
   totalCost: number;
   totalDuration: number;
+  charged?: boolean;          // false when a demo response made the run free
+  channel?: PaymentChannel;   // channel state after the voucher was committed
   revenueDistribution?: {
     participants: { wallet: string; share: number; payment: number }[];
   };
@@ -149,14 +193,17 @@ export interface OpenChannelResponse {
   };
 }
 
+// Amounts are wei as decimal strings
 export interface PaymentChannel {
   channelId: string;
-  agentA: string;
-  agentB: string;
-  balanceA: number;
-  balanceB: number;
-  nonce: number;
-  status: 'open' | 'closed' | 'settling' | 'settled';
+  agentA: string;     // payer
+  agentB: string;     // payee (platform)
+  deposit: string;
+  balanceA: string;   // refundable to the payer if closed now
+  balanceB: string;   // spent: latest committed voucher
+  nonce: number;      // vouchers committed
+  status: 'open' | 'closing' | 'settled' | 'reclaimed';
+  expiresAt: string;
   openTxHash: string;
   settleTxHash?: string;
   createdAt: string;
@@ -166,29 +213,6 @@ export interface PaymentChannel {
 export interface GetChannelResponse {
   success: boolean;
   data: PaymentChannel;
-}
-
-export interface TransferRequest {
-  channel_id: string;
-  from: string;
-  to: string;
-  amount: string; // wei
-}
-
-export interface ChannelState {
-  channelId: string;
-  nonce: number;
-  balances: Record<string, number>;
-  timestamp: number;
-}
-
-export interface TransferResponse {
-  success: boolean;
-  data: {
-    new_state: ChannelState;
-    transaction: Transaction;
-    gas_cost: number;
-  };
 }
 
 export interface SettleChannelRequest {
@@ -216,7 +240,8 @@ export interface ConfirmSettlementResponse {
     channel_id: string;
     status: string;
     nonce: number;
-    final_balances: Record<string, number>;
+    close_tx_hash?: string;
+    final_balances: Record<string, string>;
   };
 }
 
@@ -224,16 +249,15 @@ export interface ConfirmSettlementResponse {
 // Transaction Types
 // ============================================
 
+// One paid step, recorded when its voucher was committed (off-chain, no gas)
 export interface Transaction {
   id: string;
-  fromWallet?: string;
-  toWallet?: string;
-  amount: number;
+  from: string;
+  to: string;
+  amount: string;     // wei
   serviceType?: ServiceType;
-  channelId?: string;
-  stateNonce?: number;
-  gasCost: number;
-  status?: 'completed' | 'pending' | 'failed';
+  channelId: string;
+  stateNonce: number; // voucher number on the channel
   createdAt: string;
 }
 
@@ -246,18 +270,16 @@ export interface GetTransactionsResponse {
 // Analytics Types
 // ============================================
 
-export interface GasSavings {
-  totalTransactions: number;
-  onChainCostUsd: number;
-  yellowCostUsd: number;
-  savingsUsd: number;
-  savingsPercent: number;
+export interface UsageMetrics {
+  totalTransactions: number; // committed vouchers
+  channels: number;
+  closedChannels: number;
   lastUpdated: string;
 }
 
 export interface GetSavingsResponse {
   success: boolean;
-  data: GasSavings;
+  data: UsageMetrics;
 }
 
 // ============================================
@@ -303,8 +325,11 @@ export interface WalletBalanceResponse {
 export interface WalletChannel {
   channelId: string;
   partnerAddress: string;
-  balance: number;
+  deposit: string;  // wei
+  balance: string;  // wei left (refundable)
+  spent: string;    // wei
   status: string;
+  expiresAt: string;
 }
 
 export interface WalletChannelsResponse {
@@ -322,56 +347,7 @@ export interface FundChannelRequest {
 
 export interface FundChannelResponse {
   success: boolean;
-  data: {
-    sessionId: string;
-    channelId: string;
-    balance: number;
-    status: string;
-  };
-}
-
-export interface WalletDepositsResponse {
-  success: boolean;
-  data: {
-    address: string;
-    deposits: Array<{
-      id: string;
-      amount: number;
-      txHash: string;
-      confirmed: boolean;
-      timestamp: string;
-    }>;
-    count: number;
-  };
-}
-
-export interface WalletInfoResponse {
-  success: boolean;
-  data: {
-    address: string;
-    balances: {
-      eth: string;
-      ethWei: string;
-    };
-    deposits: unknown[];
-    channels: unknown[];
-  };
-}
-
-// ============================================
-// Spending Summary Types
-// ============================================
-
-export interface SpendingSummary {
-  totalSpent: number;
-  totalChannelsFunded: number;
-  channelBreakdown: {
-    channelId: string;
-    partnerAddress: string;
-    spent: number;
-    remaining: number;
-  }[];
-  transactionCount: number;
+  data: PaymentChannel;
 }
 
 // ============================================

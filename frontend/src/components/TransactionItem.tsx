@@ -1,4 +1,5 @@
 import type { Transaction } from '../types';
+import { formatWei } from '../services/channel';
 import { motion } from 'framer-motion';
 import { Globe, Palette, Search, FileText, Bot, ArrowRight } from 'lucide-react';
 
@@ -41,11 +42,11 @@ export function TransactionItem({ tx, index = 0 }: Props) {
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2 text-sm">
           <span className="text-gray-300 font-mono">
-            {tx.fromWallet?.slice(0, 6) || '???'}...
+            {tx.from.slice(0, 6)}...
           </span>
           <ArrowRight className="w-4 h-4 text-emerald-400" />
           <span className="text-gray-300 font-mono">
-            {tx.toWallet?.slice(0, 6) || '???'}...
+            {tx.to.slice(0, 6)}...
           </span>
         </div>
         <p className="text-xs text-gray-500 capitalize mt-1">
@@ -55,10 +56,10 @@ export function TransactionItem({ tx, index = 0 }: Props) {
 
       <div className="text-right">
         <p className="text-lg font-bold gradient-text-accent">
-          {((tx.amount ?? 0) / 1e18).toFixed(4)} ETH
+          {formatWei(tx.amount)} ETH
         </p>
         <p className="text-xs text-gray-500">
-          Gas: {(tx.gasCost ?? 0).toFixed(4)}
+          Voucher #{tx.stateNonce} (off-chain, no gas)
         </p>
       </div>
     </motion.div>

@@ -9,7 +9,10 @@ import type {
   // Workflows
   ExecuteWorkflowRequest,
   ExecuteWorkflowResponse,
+  QuoteWorkflowRequest,
+  QuoteWorkflowResponse,
   GetPricingResponse,
+  PlatformConfig,
   ServiceType,
   // Payments
   GetChannelResponse,
@@ -28,9 +31,6 @@ import type {
   WalletChannelsResponse,
   FundChannelRequest,
   FundChannelResponse,
-  WalletDepositsResponse,
-  WalletInfoResponse,
-  SpendingSummary,
 } from '../types';
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000';
@@ -52,10 +52,10 @@ export const api = {
     axios.get(`${API_BASE}/health`),
 
   /**
-   * Get platform configuration
+   * Chain, contract and channel settings
    * GET /api/wallet/platform-config
    */
-  getPlatformConfig: (): Promise<AxiosResponse<{ success: boolean; data: { platformWallet: string; chainId: number } }>> =>
+  getPlatformConfig: (): Promise<AxiosResponse<{ success: boolean; data: PlatformConfig }>> =>
     axios.get(`${API_BASE}/api/wallet/platform-config`),
 
   // ============================================
@@ -83,7 +83,14 @@ export const api = {
   // ============================================
 
   /**
-   * Execute a multi-step workflow with automatic agent selection
+   * Price a workflow and get the EIP-712 voucher to sign
+   * POST /api/orchestrator/quote
+   */
+  quoteWorkflow: (data: QuoteWorkflowRequest): Promise<AxiosResponse<QuoteWorkflowResponse>> =>
+    axios.post(`${API_BASE}/api/orchestrator/quote`, data),
+
+  /**
+   * Run a workflow paid by a signed voucher (verified before any agent runs)
    * POST /api/orchestrator/workflow
    */
   executeWorkflow: (data: ExecuteWorkflowRequest): Promise<AxiosResponse<ExecuteWorkflowResponse>> =>
@@ -97,7 +104,7 @@ export const api = {
     axios.get(`${API_BASE}/api/orchestrator/pricing/${serviceType}`),
 
   // ============================================
-  // Payments (Yellow State Channels)
+  // Payments (PaymentChannel contract)
   // ============================================
 
   /**
@@ -108,14 +115,14 @@ export const api = {
     axios.get(`${API_BASE}/api/payments/channel/${channelId}`),
 
   /**
-   * Get the final-state message the payer must sign to close a channel
+   * Get the close request the payer signs (gas-free) before the keeper closes on-chain
    * POST /api/payments/settle
    */
   settleChannel: (data: SettleChannelRequest): Promise<AxiosResponse<SettleChannelResponse>> =>
     axios.post(`${API_BASE}/api/payments/settle`, data),
 
   /**
-   * Close a channel with the payer's wallet signature over the final state
+   * Keeper closes the channel on-chain with the latest voucher, after checking the payer's signature
    * POST /api/payments/settle/confirm
    */
   confirmSettlement: (data: ConfirmSettlementRequest): Promise<AxiosResponse<ConfirmSettlementResponse>> =>
@@ -135,7 +142,7 @@ export const api = {
   // ============================================
 
   /**
-   * Get gas savings metrics (Yellow vs on-chain)
+   * Usage counts (paid runs, channels); gas comparisons come from benchmarks/
    * GET /api/analytics/savings
    */
   getSavings: (): Promise<AxiosResponse<GetSavingsResponse>> =>
@@ -172,14 +179,14 @@ export const api = {
     axios.get(`${API_BASE}/api/wallet/${address}/balance`),
 
   /**
-   * Get active Yellow channels for a wallet
+   * Get the wallet's payment channels
    * GET /api/wallet/:address/channels
    */
   getWalletChannels: (address: string): Promise<AxiosResponse<WalletChannelsResponse>> =>
     axios.get(`${API_BASE}/api/wallet/${address}/channels`),
 
   /**
-   * Open a channel from a verified on-chain deposit
+   * Register a channel the user opened with PaymentChannel.open()
    * POST /api/wallet/:address/fund-channel
    */
   fundWalletChannel: (
@@ -187,46 +194,4 @@ export const api = {
     data: FundChannelRequest
   ): Promise<AxiosResponse<FundChannelResponse>> =>
     axios.post(`${API_BASE}/api/wallet/${address}/fund-channel`, data),
-
-  /**
-   * Get deposit history for a wallet
-   * GET /api/wallet/:address/deposits
-   */
-  getWalletDeposits: (address: string): Promise<AxiosResponse<WalletDepositsResponse>> =>
-    axios.get(`${API_BASE}/api/wallet/${address}/deposits`),
-
-  /**
-   * Get full wallet info
-   * GET /api/wallet/:address
-   */
-  getWalletInfo: (address: string): Promise<AxiosResponse<WalletInfoResponse>> =>
-    axios.get(`${API_BASE}/api/wallet/${address}`),
-
-  /**
-   * Get spending summary for a wallet
-   * GET /api/wallet/:address/spending
-   */
-  getSpendingSummary: (address: string): Promise<AxiosResponse<{ success: boolean; data: SpendingSummary }>> =>
-    axios.get(`${API_BASE}/api/wallet/${address}/spending`),
-};
-
-// ============================================
-// Utility Functions
-// ============================================
-
-/**
- * Convert ETH to wei (18 decimals)
- * Example: 0.001 ETH -> "1000000000000000"
- */
-export const toWei = (eth: number): string => {
-  return Math.floor(eth * 1e18).toString();
-};
-
-/**
- * Convert wei to ETH
- * Example: "1000000000000000" -> 0.001 ETH
- */
-export const fromWei = (wei: string | number): number => {
-  const value = typeof wei === 'string' ? parseInt(wei) : wei;
-  return value / 1e18;
 };

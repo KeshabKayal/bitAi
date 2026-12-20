@@ -8,7 +8,8 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { LineChart as RechartsLineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
-import { api } from '../services/api';
+import { formatWei, runPaidWorkflow } from '../services/channel';
+import { toast } from 'react-hot-toast';
 
 interface Props {
   agent: Agent;
@@ -337,9 +338,8 @@ export function AgentCard({ agent, wallet }: Props) {
       return;
     }
 
-    // Check for ANY open payment channel (usually with the Orchestrator/Platform)
-    // The user opens a channel with the platform via WalletConnect, and the Orchestrator routes payments.
-    const channel = wallet.channels.find(c => c.status === 'open');
+    // The user's open, unexpired channel with the platform pays for the run
+    const channel = wallet.channels.find(c => c.status === 'open' && new Date(c.expiresAt).getTime() > Date.now());
 
     if (!channel) {
       setError('No open payment channel found. Please go to the Wallet tab to open a channel.');
@@ -354,20 +354,13 @@ export function AgentCard({ agent, wallet }: Props) {
         inputPayload.target_lang = 'hi';
       }
 
-      // Execute via the orchestrator so the run is paid from the user's channel
-      // We force a single-step workflow targeting this specific agent
-      const response = await api.executeWorkflow({
-        orchestratorWallet: wallet.address, // Initiator
-        steps: [{
-          serviceType: serviceType as ServiceType,
-          input: inputPayload,
-          agentWallet: agent.wallet // Force this specific agent
-        }],
-        userWallet: wallet.address,
-        channelId: channel.channelId
-      });
-
-      const workflowResult = response.data.data;
+      // A single-step workflow pinned to this agent, paid with a signed voucher (no gas)
+      const workflowResult = await runPaidWorkflow(
+        wallet.address,
+        channel.channelId,
+        [{ serviceType: serviceType as ServiceType, input: inputPayload, agentWallet: agent.wallet }],
+        (quote) => toast(`Sign a voucher for ${formatWei(quote.amount)} ETH in your wallet (no gas)`, { icon: '\u270d\ufe0f' })
+      );
 
       if (!workflowResult.success) {
         throw new Error(workflowResult.error || 'Workflow execution failed');
@@ -399,7 +392,8 @@ export function AgentCard({ agent, wallet }: Props) {
       });
 
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Execution failed';
+      const apiError = (err as { response?: { data?: { error?: string } } }).response?.data?.error;
+      const msg = apiError || (err instanceof Error ? err.message : 'Execution failed');
       // Improve technical error messages
       const friendlyMsg = msg.includes('timeout')
         ? 'Agent request timed out. The agent might be busy processing complex data.'

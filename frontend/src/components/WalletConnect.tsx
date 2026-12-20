@@ -5,7 +5,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Badge } from '@/components/ui/badge';
 import { useState } from 'react';
 import { PaymentChannelCard } from './PaymentChannelCard';
-import { api } from '../services/api';
+import { closeChannel, formatWei, openChannel, reclaimChannel } from '../services/channel';
 import { toast } from 'react-hot-toast';
 
 interface Props {
@@ -14,6 +14,9 @@ interface Props {
     disconnectWallet: () => void;
     refreshBalance: () => void;
 }
+
+// Deposit for a new channel: 0.001 ETH (testnet), enough for dozens of tasks at list prices
+const CHANNEL_DEPOSIT_WEI = 1_000_000_000_000_000n;
 
 export function WalletConnect({ wallet, connectWallet, disconnectWallet, refreshBalance }: Props) {
     const [copied, setCopied] = useState(false);
@@ -35,88 +38,56 @@ export function WalletConnect({ wallet, connectWallet, disconnectWallet, refresh
         return `${address.slice(0, 6)}...${address.slice(-4)}`;
     };
 
+    const errorText = (error: unknown, fallback: string) => {
+        const e = error as { response?: { data?: { error?: string } }; shortMessage?: string; message?: string; code?: number };
+        if (e.code === 4001) return 'Request rejected in wallet';
+        return e.response?.data?.error || e.shortMessage || e.message || fallback;
+    };
+
+    // One on-chain transaction: deposit into the PaymentChannel contract
     const handleOpenChannel = async () => {
         if (!wallet.address) return;
         setOpeningChannel(true);
         try {
-            const depositAmount = '1000000000000000'; // 0.001 ETH in wei
-
-            // 1. Fetch platform address from backend
-            const configResponse = await api.getPlatformConfig();
-            const platformAddress = configResponse.data.data.platformWallet;
-
-            if (!platformAddress) {
-                toast.error('Deposits are disabled: the backend has no PLATFORM_WALLET configured');
-                return;
-            }
-
-            if (!window.ethereum) {
-                toast.error('MetaMask is required to deposit ETH');
-                return;
-            }
-
-            // 2. Make sure the wallet is on Base Sepolia before sending real (testnet) ETH
-            const chainId = await window.ethereum.request({ method: 'eth_chainId' }) as string;
-            if (chainId.toLowerCase() !== '0x14a34') {
-                toast.error('Switch MetaMask to Base Sepolia before opening a channel');
-                return;
-            }
-
-            // 3. Send the deposit to the platform wallet
-            const txHash = await window.ethereum.request({
-                method: 'eth_sendTransaction',
-                params: [{
-                    from: wallet.address,
-                    to: platformAddress,
-                    value: '0x' + BigInt(depositAmount).toString(16), // 0.001 ETH in hex
-                }],
-            }) as string;
-
-            toast('Deposit sent. Waiting for confirmation on Base Sepolia...', { icon: '⏳' });
-
-            // 4. Backend verifies the deposit on-chain and opens a channel for exactly that amount
-            await api.fundWalletChannel(wallet.address, { txHash });
-
-            toast.success('Channel opened successfully');
+            toast('Confirm the deposit in your wallet. This is the only transaction until you close.', { icon: '\u23f3' });
+            await openChannel(wallet.address, CHANNEL_DEPOSIT_WEI);
+            toast.success('Channel opened');
             refreshBalance();
         } catch (error) {
             console.error('Failed to open channel:', error);
-            toast.error('Failed to open channel. Transaction may have been rejected.');
+            toast.error(`Failed to open channel: ${errorText(error, 'unknown error')}`);
         } finally {
             setOpeningChannel(false);
         }
     };
 
+    // Gas-free close request; the keeper submits your latest voucher on-chain
     const handleSettleChannel = async (channelId: string) => {
         if (!wallet.address || !window.ethereum) {
-            toast.error('Connect MetaMask to close the channel.');
+            toast.error('Connect your wallet to close the channel.');
             return;
         }
         try {
-            // 1. Backend returns the final channel state as a message
-            const prep = await api.settleChannel({ channel_id: channelId });
-            const { message, payer } = prep.data.data;
-
-            if (payer.toLowerCase() !== wallet.address.toLowerCase()) {
-                toast.error('Only the channel payer can close this channel.');
-                return;
-            }
-
-            // 2. The user signs the final state with their own wallet (no gas)
-            toast('Sign the final channel state in MetaMask.', { icon: '✍️' });
-            const signature = await window.ethereum.request({
-                method: 'personal_sign',
-                params: [message, wallet.address],
-            }) as string;
-
-            // 3. Backend verifies the signature before marking the channel settled
-            await api.confirmSettlement({ channel_id: channelId, signature });
-            toast.success('Channel closed with your signed final state');
+            toast('Sign the close request in your wallet (no gas).', { icon: '\u270d\ufe0f' });
+            await closeChannel(wallet.address, channelId);
+            toast.success('Channel closed on-chain: latest voucher paid, the rest refunded');
             refreshBalance();
         } catch (error: unknown) {
-            console.error('Settlement failed:', error);
-            const errObj = error as { response?: { data?: { error?: string } }; message?: string };
-            toast.error(`Settlement failed: ${errObj.response?.data?.error || errObj.message || 'unknown error'}`);
+            console.error('Close failed:', error);
+            toast.error(`Close failed: ${errorText(error, 'unknown error')}`);
+        }
+    };
+
+    // After expiry the user reclaims directly from the contract, without the backend
+    const handleReclaim = async (channelId: string) => {
+        if (!wallet.address) return;
+        try {
+            await reclaimChannel(wallet.address, channelId);
+            toast.success('Unspent deposit reclaimed');
+            refreshBalance();
+        } catch (error: unknown) {
+            console.error('Reclaim failed:', error);
+            toast.error(`Reclaim failed: ${errorText(error, 'unknown error')}`);
         }
     };
 
@@ -244,7 +215,7 @@ export function WalletConnect({ wallet, connectWallet, disconnectWallet, refresh
                 <CardContent className="space-y-4 px-0">
                     {/* Balance */}
                     <div className="bg-gray-800/50 rounded-lg p-4">
-                        <div className="text-sm text-gray-400 mb-1">ETH Balance (Base Sepolia)</div>
+                        <div className="text-sm text-gray-400 mb-1">ETH Balance{wallet.network ? ` (${wallet.network})` : ''}</div>
                         <div className="text-2xl font-bold text-blue-400">
                             {parseFloat(wallet.ethBalance).toFixed(4)} ETH
                         </div>
@@ -313,6 +284,7 @@ export function WalletConnect({ wallet, connectWallet, disconnectWallet, refresh
                                         <PaymentChannelCard
                                             channelId={channel.channelId}
                                             onSettle={() => handleSettleChannel(channel.channelId)}
+                                            onReclaim={() => handleReclaim(channel.channelId)}
                                             showTransactions={true}
                                         />
                                     ) : (
@@ -334,7 +306,7 @@ export function WalletConnect({ wallet, connectWallet, disconnectWallet, refresh
                                             <div className="text-right flex items-center gap-3">
                                                 <div>
                                                     <div className="text-blue-400 font-semibold">
-                                                        {(channel.balance / 1e18).toFixed(4)} ETH
+                                                        {formatWei(channel.balance, 4)} ETH left
                                                     </div>
                                                     <Badge
                                                         variant={channel.status === 'open' ? 'default' : 'secondary'}
