@@ -80,40 +80,6 @@ router.get('/:address/balance', async (req: Request, res: Response) => {
     }
 });
 
-// POST /api/wallet/:address/deposit - Record ETH deposit
-router.post('/:address/deposit', async (req: Request, res: Response) => {
-    try {
-        const address = req.params.address as string;
-        const { amount, txHash, token = 'ETH' } = req.body;
-
-        if (!amount || !txHash) {
-            return res.status(400).json({
-                success: false,
-                error: 'Missing required fields: amount, txHash',
-            });
-        }
-
-        const deposit = await WalletService.trackDeposit(address, amount, txHash, token);
-
-        res.json({
-            success: true,
-            data: {
-                depositId: deposit.id,
-                amount: deposit.amount,
-                txHash: deposit.txHash,
-                confirmed: deposit.confirmed,
-                timestamp: deposit.timestamp,
-            },
-        });
-    } catch (error) {
-        console.error('[Wallet Route] Deposit error:', error);
-        res.status(500).json({
-            success: false,
-            error: error instanceof Error ? error.message : 'Failed to record deposit',
-        });
-    }
-});
-
 // GET /api/wallet/:address/channels - Get active Yellow channels
 router.get('/:address/channels', async (req: Request, res: Response) => {
     try {
@@ -138,20 +104,20 @@ router.get('/:address/channels', async (req: Request, res: Response) => {
     }
 });
 
-// POST /api/wallet/:address/fund-channel - Create/fund Yellow channel
+// POST /api/wallet/:address/fund-channel - Open a channel from a verified on-chain deposit
 router.post('/:address/fund-channel', async (req: Request, res: Response) => {
     try {
         const address = req.params.address as string;
-        const { amount, partnerAddress } = req.body;
+        const { txHash } = req.body;
 
-        if (!amount) {
+        if (!txHash) {
             return res.status(400).json({
                 success: false,
-                error: 'Missing required field: amount',
+                error: 'Missing required field: txHash (the deposit transaction)',
             });
         }
 
-        const channel = await WalletService.fundChannel(address, amount, partnerAddress);
+        const channel = await WalletService.fundChannelFromDeposit(address, txHash);
 
         res.json({
             success: true,
@@ -159,7 +125,7 @@ router.post('/:address/fund-channel', async (req: Request, res: Response) => {
         });
     } catch (error) {
         console.error('[Wallet Route] Fund channel error:', error);
-        res.status(500).json({
+        res.status(400).json({
             success: false,
             error: error instanceof Error ? error.message : 'Failed to fund channel',
         });

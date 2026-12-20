@@ -46,17 +46,23 @@ export function WalletConnect({ wallet, connectWallet, disconnectWallet, refresh
             const platformAddress = configResponse.data.data.platformWallet;
 
             if (!platformAddress) {
-                toast.error('Could not fetch platform address');
+                toast.error('Deposits are disabled: the backend has no PLATFORM_WALLET configured');
                 return;
             }
 
-            // 2. Send real ETH via MetaMask to platform
             if (!window.ethereum) {
                 toast.error('MetaMask is required to deposit ETH');
                 return;
             }
 
-            // Request user to send ETH to platform
+            // 2. Make sure the wallet is on Base Sepolia before sending real (testnet) ETH
+            const chainId = await window.ethereum.request({ method: 'eth_chainId' }) as string;
+            if (chainId.toLowerCase() !== '0x14a34') {
+                toast.error('Switch MetaMask to Base Sepolia before opening a channel');
+                return;
+            }
+
+            // 3. Send the deposit to the platform wallet
             const txHash = await window.ethereum.request({
                 method: 'eth_sendTransaction',
                 params: [{
@@ -64,23 +70,12 @@ export function WalletConnect({ wallet, connectWallet, disconnectWallet, refresh
                     to: platformAddress,
                     value: '0x' + BigInt(depositAmount).toString(16), // 0.001 ETH in hex
                 }],
-            });
+            }) as string;
 
-            console.log('[WalletConnect] Deposit tx sent:', txHash);
-            toast.success('Deposit transaction sent');
+            toast('Deposit sent. Waiting for confirmation on Base Sepolia...', { icon: '⏳' });
 
-            // 3. Create channel after deposit
-            await api.fundWalletChannel(wallet.address, {
-                amount: depositAmount,
-                partnerAddress: platformAddress,
-            });
-
-            // 4. Record the deposit
-            await api.recordDeposit(wallet.address, {
-                amount: parseInt(depositAmount, 10),
-                txHash: txHash as string,
-                token: 'ETH',
-            });
+            // 4. Backend verifies the deposit on-chain and opens a channel for exactly that amount
+            await api.fundWalletChannel(wallet.address, { txHash });
 
             toast.success('Channel opened successfully');
             refreshBalance();

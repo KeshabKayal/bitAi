@@ -309,23 +309,6 @@ export interface WalletBalanceResponse {
   };
 }
 
-export interface DepositRequest {
-  amount: number;
-  txHash: string;
-  token?: string;
-}
-
-export interface DepositResponse {
-  success: boolean;
-  data: {
-    depositId: string;
-    amount: number;
-    txHash: string;
-    confirmed: boolean;
-    timestamp: string;
-  };
-}
-
 export interface WalletChannel {
   channelId: string;
   partnerAddress: string;
@@ -343,8 +326,7 @@ export interface WalletChannelsResponse {
 }
 
 export interface FundChannelRequest {
-  amount: string;
-  partnerAddress?: string;
+  txHash: string;
 }
 
 export interface FundChannelResponse {

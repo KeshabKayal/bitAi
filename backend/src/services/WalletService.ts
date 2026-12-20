@@ -22,6 +22,8 @@ interface DepositRecord {
 
 const wallets: Map<string, WalletInfo> = new Map();
 const deposits: DepositRecord[] = [];
+// Deposit tx hashes already used to open a channel (prevents replaying one deposit)
+const usedDepositTxs: Set<string> = new Set();
 
 export class WalletService {
     // Verify wallet ownership via signature
@@ -142,56 +144,60 @@ export class WalletService {
         return channelsWithBalance.filter((ch) => ch !== null);
     }
 
-    // Fund a Yellow channel from user wallet
-    static async fundChannel(
+    // Verify a deposit on Base Sepolia, then open a channel funded with exactly that amount.
+    static async fundChannelFromDeposit(
         userAddress: string,
-        amount: string,
-        partnerAddress: string = config.defaultOrchestratorAddress || '0xOrchestrator'
+        txHash: string
     ): Promise<{
         sessionId: string;
         channelId: string;
         userBalance: string;
         status: string;
     }> {
-        try {
-            // Convert ETH amount to wei (18 decimals)
-            // Convert ETH amount to wei (18 decimals)
-            // Sanity check: if amount is > 100,000,000, assume the user might have passed Wei already or it's invalid.
-            // Total ETH supply is ~120M.
-
-            const amountFloat = parseFloat(amount);
-            let weiAmount: string;
-
-            if (amountFloat > 100_000_000) {
-                // Assume input is already in Wei if it's unreasonably large for ETH
-                console.warn(`[Wallet] Warning: Amount ${amount} seems too large for ETH. Treating as Wei.`);
-                weiAmount = BigInt(Math.floor(amountFloat)).toString();
-            } else {
-                weiAmount = BigInt(Math.floor(amountFloat * 1e18)).toString();
-            }
-
-            console.log(`[Wallet] Creating Yellow channel: ${userAddress} -> ${partnerAddress}, amount: ${weiAmount} wei`);
-
-            // Create Yellow session
-            const { sessionId, channelId } = await YellowService.createSession(
-                userAddress,
-                partnerAddress,
-                weiAmount,
-                '0' // Partner starts with 0
-            );
-
-            console.log(`[Wallet] Channel created: ${channelId}`);
-
-            return {
-                sessionId,
-                channelId,
-                userBalance: weiAmount,
-                status: 'open',
-            };
-        } catch (error) {
-            console.error('[Wallet] Error funding channel:', error);
-            throw new Error('Failed to fund channel');
+        if (!config.platformWallet) {
+            throw new Error('Deposits are disabled: PLATFORM_WALLET is not configured');
         }
+        if (!/^0x[0-9a-fA-F]{64}$/.test(txHash)) {
+            throw new Error('Invalid transaction hash');
+        }
+        const hashKey = txHash.toLowerCase();
+        if (usedDepositTxs.has(hashKey)) {
+            throw new Error('This deposit has already been used to open a channel');
+        }
+
+        const provider = new ethers.JsonRpcProvider(config.baseSepolia.rpcUrl);
+        // The tx may take a few seconds to reach the RPC node after MetaMask broadcasts it
+        let tx: ethers.TransactionResponse | null = null;
+        for (let attempt = 0; attempt < 8 && !tx; attempt++) {
+            tx = await provider.getTransaction(txHash);
+            if (!tx) await new Promise((r) => setTimeout(r, 2000));
+        }
+        if (!tx) throw new Error('Deposit transaction not found on Base Sepolia');
+        const receipt = await provider.waitForTransaction(txHash, 1, 90_000);
+        if (!receipt) throw new Error('Deposit transaction was not confirmed in time');
+        if (receipt.status !== 1) throw new Error('Deposit transaction failed');
+        if (tx.chainId !== BigInt(config.baseSepolia.chainId)) throw new Error('Deposit is not on Base Sepolia');
+        if (tx.from.toLowerCase() !== userAddress.toLowerCase()) throw new Error('Deposit was not sent by this wallet');
+        if (!tx.to || tx.to.toLowerCase() !== config.platformWallet.toLowerCase()) {
+            throw new Error('Deposit was not sent to the platform wallet');
+        }
+        if (tx.value <= 0n) throw new Error('Deposit has zero value');
+
+        usedDepositTxs.add(hashKey);
+        const weiAmount = tx.value.toString();
+
+        await this.trackDeposit(userAddress, weiAmount, txHash, 'ETH');
+
+        const { sessionId, channelId } = await YellowService.createSession(
+            userAddress,
+            config.platformWallet,
+            weiAmount,
+            '0'
+        );
+
+        console.log(`[Wallet] Verified deposit ${txHash.slice(0, 10)}... (${ethers.formatEther(tx.value)} ETH), opened channel ${channelId.slice(0, 10)}...`);
+
+        return { sessionId, channelId, userBalance: weiAmount, status: 'open' };
     }
 
 

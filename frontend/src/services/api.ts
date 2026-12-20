@@ -30,8 +30,6 @@ import type {
   WalletConnectRequest,
   WalletConnectResponse,
   WalletBalanceResponse,
-  DepositRequest,
-  DepositResponse,
   WalletChannelsResponse,
   FundChannelRequest,
   FundChannelResponse,
@@ -206,16 +204,6 @@ export const api = {
     axios.get(`${API_BASE}/api/wallet/${address}/balance`),
 
   /**
-   * Record an ETH deposit
-   * POST /api/wallet/:address/deposit
-   */
-  recordDeposit: (
-    address: string,
-    data: DepositRequest
-  ): Promise<AxiosResponse<DepositResponse>> =>
-    axios.post(`${API_BASE}/api/wallet/${address}/deposit`, data),
-
-  /**
    * Get active Yellow channels for a wallet
    * GET /api/wallet/:address/channels
    */
@@ -223,7 +211,7 @@ export const api = {
     axios.get(`${API_BASE}/api/wallet/${address}/channels`),
 
   /**
-   * Create/fund a Yellow channel
+   * Open a channel from a verified on-chain deposit
    * POST /api/wallet/:address/fund-channel
    */
   fundWalletChannel: (

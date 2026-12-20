@@ -20,11 +20,9 @@ export const config = {
     // Token Contract on Base Sepolia (deprecated - using native ETH)
     usdcContract: process.env.USDC_CONTRACT_ADDRESS || '0x036CbD53842c5426634e7929541eC2318f3dCF7e',
 
-    // Default orchestrator address for wallet channels
-    defaultOrchestratorAddress: process.env.DEFAULT_ORCHESTRATOR_ADDRESS || '',
-
-    // Platform wallet (receives agent pool payments and client deposits)
-    platformWallet: process.env.PLATFORM_WALLET || '0x0000000000000000000000000000000000000001',
+    // Platform wallet (receives client deposits). Must be an address you control:
+    // if unset, deposits are disabled rather than sent to a burn address.
+    platformWallet: process.env.PLATFORM_WALLET || '',
 
     // Database (Neon Serverless or PostgreSQL)
     databaseUrl: process.env.DATABASE_URL || '',
