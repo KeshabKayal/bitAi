@@ -16,8 +16,20 @@ services:
         value: "true"
       - key: GEMINI_MODEL
         value: gemini-2.5-flash
-      - key: BASE_SEPOLIA_RPC
+      - key: CHAIN_ID
+        value: "84532"
+      - key: CHAIN_NAME
+        value: Base Sepolia
+      - key: RPC_URL
         value: https://sepolia.base.org
+      - key: PUBLIC_RPC_URL
+        value: https://sepolia.base.org
+      - key: EXPLORER_URL
+        value: https://sepolia.basescan.org
+      - key: CHANNEL_CONTRACT_ADDRESS
+        sync: false
+      - key: KEEPER_PRIVATE_KEY
+        sync: false
       - key: CORS_ORIGINS
         sync: false
       - key: GOOGLE_API_KEY

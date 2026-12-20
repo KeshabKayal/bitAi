@@ -51,29 +51,21 @@ export interface PricingDef {
 }
 
 // Payment Channel Types
+// Amounts are wei as decimal strings (they can exceed Number.MAX_SAFE_INTEGER).
 export interface PaymentChannel {
-    channelId: string;
-    agentA: string;
-    agentB: string;
-    balanceA: number;
-    balanceB: number;
-    nonce: number;
-    status: 'open' | 'pending_settlement' | 'settled' | 'disputed';
+    channelId: string;      // bytes32 id from the PaymentChannel contract
+    agentA: string;         // payer (user)
+    agentB: string;         // payee (platform)
+    deposit: string;
+    balanceA: string;       // deposit - spent (refund if closed now)
+    balanceB: string;       // spent: cumulative amount of the latest committed voucher
+    nonce: number;          // vouchers committed
+    status: 'open' | 'closing' | 'settled' | 'reclaimed';
+    expiresAt: string;      // ISO time; after it the payer can reclaim on-chain
     openTxHash: string;
-    settleTxHash?: string;
+    settleTxHash?: string;  // keeper close transaction
     createdAt: Date;
     updatedAt: Date;
-}
-
-export interface StateUpdate {
-    channelId: string;
-    nonce: number;
-    balances: {
-        [address: string]: number;
-    };
-    timestamp: number;
-    signatureA?: string;
-    signatureB?: string;
 }
 
 // Transaction Types
@@ -82,21 +74,17 @@ export interface Transaction {
     channelId: string;
     from: string;
     to: string;
-    amount: number;
+    amount: string;         // wei
     serviceType?: string;
     stateNonce: number;
     createdAt: Date;
 }
 
 // Analytics Types
-export interface SavingsMetrics {
-    totalTransactions: number;
-    onChainCostUsd: number;
-    yellowCostUsd: number;
-    savingsUsd: number;
-    savingsPercent: number;
-    gasPriceGwei: number;
-    ethPriceUsd: number;
+export interface UsageMetrics {
+    totalTransactions: number;   // committed vouchers (paid runs)
+    channels: number;
+    closedChannels: number;
     lastUpdated: Date;
 }
 

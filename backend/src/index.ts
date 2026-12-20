@@ -13,6 +13,7 @@ import walletRouter from './routes/wallet';
 // Import database service
 import { initDatabase } from './services/DatabaseService';
 import { ChannelService } from './services/ChannelService';
+import { checkChannelSetup } from './chain/paymentChannel';
 import { AgentService } from './services/AgentService';
 
 const app = express();
@@ -32,6 +33,7 @@ app.use(express.json({ limit: '1mb' }));
 
 // Endpoints that spend money (Gemini) or storage (uploads) are rate limited per IP
 app.use('/api/orchestrator/workflow', rateLimit({ windowMs: 60_000, max: 10 }));
+app.use('/api/orchestrator/quote', rateLimit({ windowMs: 60_000, max: 30 }));
 app.use('/api/files', rateLimit({ windowMs: 60_000, max: 5 }));
 
 // Health check
@@ -76,6 +78,10 @@ async function startServer() {
   // Register the agents the Python server implements, so the marketplace is never empty
   await AgentService.seedCatalog();
 
+  // Payment channel contract: sanity-check config and start the keeper's expiry job
+  await checkChannelSetup();
+  ChannelService.startKeeperJob();
+
   app.listen(config.port, () => {
     console.log(`
   ================================================
@@ -94,6 +100,7 @@ async function startServer() {
     - GET  /api/agents/:wallet
     - POST /api/agents/register          (admin)
     - POST /api/wallet/:address/fund-channel
+    - POST /api/orchestrator/quote
     - POST /api/orchestrator/workflow
     - POST /api/payments/settle
     - POST /api/payments/settle/confirm

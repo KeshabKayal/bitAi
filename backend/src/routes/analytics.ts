@@ -1,18 +1,18 @@
 import { Router, Request, Response } from 'express';
 import { ChannelService } from '../services/ChannelService';
-import { ApiResponse, SavingsMetrics, Transaction } from '../types';
+import { ApiResponse, UsageMetrics, Transaction } from '../types';
 
 const router = Router();
 
 // Get gas savings metrics
 router.get('/savings', async (_req: Request, res: Response) => {
     try {
-        const metrics = await ChannelService.getSavingsMetrics();
+        const metrics = await ChannelService.getUsageMetrics();
 
         res.json({
             success: true,
             data: metrics,
-        } as ApiResponse<SavingsMetrics>);
+        } as ApiResponse<UsageMetrics>);
     } catch (error) {
         console.error('Error fetching savings:', error);
         res.status(500).json({

@@ -110,27 +110,5 @@ router.get('/channel/:channelId/transactions', async (req: Request, res: Respons
     }
 });
 
-// Get all channels (for debugging/admin)
-router.get('/channels', async (_req: Request, res: Response) => {
-    try {
-        // Get savings metrics which includes channel count
-        const metrics = await ChannelService.getSavingsMetrics();
-
-        res.json({
-            success: true,
-            data: {
-                totalTransactions: metrics.totalTransactions,
-                savingsPercent: metrics.savingsPercent,
-            },
-        });
-    } catch (error) {
-        console.error('Error fetching channels:', error);
-        res.status(500).json({
-            success: false,
-            error: 'Failed to fetch channels',
-        } as ApiResponse<null>);
-    }
-});
-
 export default router;
 

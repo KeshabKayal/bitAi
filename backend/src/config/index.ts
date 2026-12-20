@@ -24,15 +24,29 @@ export const config = {
     // fallback response instead of an error. Never used for any other failure.
     demoMode: process.env.DEMO_MODE === 'true',
 
-    // Base Sepolia testnet (deposit verification)
-    baseSepolia: {
-        rpcUrl: process.env.BASE_SEPOLIA_RPC || 'https://sepolia.base.org',
-        chainId: parseInt(process.env.BASE_SEPOLIA_CHAIN_ID || '84532', 10),
-        explorer: process.env.BASE_SEPOLIA_EXPLORER || 'https://sepolia.basescan.org',
+    // Chain the PaymentChannel contract lives on (Base Sepolia by default; Anvil for local dev)
+    chain: {
+        id: parseInt(process.env.CHAIN_ID || '84532', 10),
+        name: process.env.CHAIN_NAME || 'Base Sepolia',
+        rpcUrl: process.env.RPC_URL || process.env.BASE_SEPOLIA_RPC || 'https://sepolia.base.org',
+        // Public RPC the browser wallet should use (Anvil: http://127.0.0.1:8545)
+        publicRpcUrl: process.env.PUBLIC_RPC_URL || process.env.RPC_URL || 'https://sepolia.base.org',
+        explorer: process.env.EXPLORER_URL ?? 'https://sepolia.basescan.org',
     },
 
-    // Platform wallet (receives client deposits). Must be an address you control:
-    // if unset, deposits are disabled rather than sent to a burn address.
+    // Deployed contracts/src/PaymentChannel.sol. Payments are disabled when unset.
+    channelContract: process.env.CHANNEL_CONTRACT_ADDRESS || '',
+
+    // Gas-only key that submits payer-signed vouchers (contract keeper). Never logged.
+    keeperPrivateKey: process.env.KEEPER_PRIVATE_KEY || '',
+
+    // Default channel lifetime the frontend requests (seconds)
+    channelDurationSeconds: parseInt(process.env.CHANNEL_DURATION_SECONDS || '86400', 10),
+
+    // Task price conversion: $1 of list price = WEI_PER_USD wei (default 0.001 ETH)
+    weiPerUsd: BigInt(process.env.WEI_PER_USD || '1000000000000000'),
+
+    // Platform wallet = the contract's payee. Used to sanity-check the deployment.
     platformWallet: process.env.PLATFORM_WALLET || '',
 
     // Neon Postgres (serverless HTTP driver). Unset = in-memory mode.

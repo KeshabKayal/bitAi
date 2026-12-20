@@ -1,47 +1,42 @@
 import { Router } from 'express';
-import { OrchestratorService, WorkflowStep } from '../services/OrchestratorService';
+import { OrchestratorService, VoucherInput, WorkflowStep } from '../services/OrchestratorService';
 
 const router = Router();
 
 /**
+ * POST /api/orchestrator/quote
+ * Price a workflow and get the EIP-712 voucher to sign.
+ * Body: { userWallet, channelId, steps: [{ serviceType, input, agentWallet? }] }
+ */
+router.post('/quote', async (req, res) => {
+    try {
+        const { userWallet, channelId, steps } = req.body;
+        if (!userWallet || !channelId || !Array.isArray(steps)) {
+            return res.status(400).json({ success: false, error: 'Missing required fields: userWallet, channelId, steps' });
+        }
+        const quote = await OrchestratorService.quoteWorkflow(userWallet, channelId, steps as WorkflowStep[]);
+        res.json({ success: true, data: quote });
+    } catch (error: unknown) {
+        res.status(400).json({ success: false, error: error instanceof Error ? error.message : 'Failed to quote workflow' });
+    }
+});
+
+/**
  * POST /api/orchestrator/workflow
- * Execute a multi-step workflow with automatic agent selection
- * 
- * Body:
- * {
- *   orchestratorWallet: string,
- *   steps: [
- *     { serviceType: 'scraper', input: { url: '...' } },
- *     { serviceType: 'summarizer', input: null }, // Uses previous output
- *     { serviceType: 'translation', input: null, agentWallet: '0x...' } // Optional: specific agent
- *   ],
- *   channelId?: string
- * }
+ * Run a workflow paid by a signed voucher (verified before any agent runs).
+ * Body: { userWallet, channelId, steps, voucher: { cumulativeAmount, signature } }
  */
 router.post('/workflow', async (req, res) => {
     try {
-        const { orchestratorWallet, steps, channelId, userWallet } = req.body;
-
-        if (!orchestratorWallet || !steps || !Array.isArray(steps)) {
-            return res.status(400).json({
-                success: false,
-                error: 'Missing required fields: orchestratorWallet, steps'
-            });
+        const { userWallet, orchestratorWallet, steps, channelId, voucher } = req.body;
+        const payer = userWallet || orchestratorWallet;
+        if (!payer || !Array.isArray(steps)) {
+            return res.status(400).json({ success: false, error: 'Missing required fields: userWallet, steps' });
         }
-
-        console.log(`[Orchestrator] Workflow request - channelId: ${channelId}, userWallet: ${userWallet?.slice(0, 10)}...`);
-
-        const result = await OrchestratorService.executeWorkflow(
-            orchestratorWallet,
-            steps as WorkflowStep[],
-            channelId,
-            userWallet
-        );
-
+        const result = await OrchestratorService.executeWorkflow(payer, steps as WorkflowStep[], channelId, voucher as VoucherInput);
         res.json({ success: true, data: result });
     } catch (error: unknown) {
-        const message = error instanceof Error ? error.message : 'Unknown error';
-        res.status(500).json({ success: false, error: message });
+        res.status(500).json({ success: false, error: error instanceof Error ? error.message : 'Unknown error' });
     }
 });
 

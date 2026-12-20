@@ -1,5 +1,4 @@
-import { ChannelService } from './ChannelService';
-import { TransactionLogger } from './TransactionLogger';
+import { config } from '../config';
 import { generateId } from '../utils/blockchain';
 import {
     WorkflowPayment,
@@ -10,56 +9,10 @@ import {
 } from '../types';
 
 export class PaymentService {
-    /** Channel units: $1 of task price = 1e15 wei (0.001 ETH). */
-    static toUnits(amountUsd: number): number {
-        return Math.floor(amountUsd * 1e15);
-    }
-
-    /**
-     * Transfer funds with automatic transaction logging
-     */
-    static async transfer(
-        channelId: string,
-        from: string,
-        to: string,
-        amount: number,
-        actualRecipient?: string // For logging the actual agent that provided service
-    ) {
-        const amountInUnits = PaymentService.toUnits(amount).toString();
-
-        // Record the payment in the channel ledger (off-chain)
-        const result = await ChannelService.sendPayment(
-            channelId,
-            from,
-            to,
-            amountInUnits
-        );
-
-        // Log transaction - use actualRecipient for tracking which agent was paid
-        await TransactionLogger.logTransaction({
-            fromWallet: from,
-            toWallet: actualRecipient || to,
-            amount,
-            channelId,
-            gasCost: 0, // off-chain ledger update, no gas
-            status: 'completed'
-        });
-
-        return result;
-    }
-
-    /**
-     * Get channel state
-     */
-    static async getChannel(channelId: string) {
-        return await ChannelService.getChannel(channelId);
-    }
-
-    /**
-     * Get channel state update
-     */
-    static async getState(channelId: string) {
-        return await ChannelService.getState(channelId);
+    /** Convert a USD list price to wei at the configured WEI_PER_USD rate. */
+    static priceToWei(priceUsd: number): bigint {
+        // 6 decimal places of USD precision
+        return (BigInt(Math.round(priceUsd * 1_000_000)) * config.weiPerUsd) / 1_000_000n;
     }
 
     /**

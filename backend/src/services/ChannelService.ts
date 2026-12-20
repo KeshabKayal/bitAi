@@ -1,308 +1,427 @@
 import { ethers } from 'ethers';
 import { config } from '../config';
-import { PaymentChannel, StateUpdate, Transaction } from '../types';
+import { PaymentChannel, Transaction } from '../types';
 import { generateId } from '../utils/blockchain';
 import { getSQL } from './DatabaseService';
+import {
+    channelInterface,
+    channelsEnabled,
+    getChannelContract,
+    getProvider,
+    keeperContract,
+    voucherDomain,
+    VOUCHER_TYPES,
+} from '../chain/paymentChannel';
 
-// Off-chain payment-channel ledger (in memory).
-// A channel is funded by a verified on-chain deposit; each task payment moves balance
-// from payer to payee here with an incrementing state nonce; the payer closes it by
-// signing the final state with their wallet.
-const channels: Map<string, PaymentChannel> = new Map();
-const transactions: Transaction[] = [];
+/**
+ * Payment channels backed by the PaymentChannel contract.
+ *
+ * - A user opens a channel on-chain (deposit + expiry); the backend registers it from the
+ *   ChannelOpened event and the contract state.
+ * - For each workflow run the user signs an EIP-712 voucher for the new cumulative total.
+ *   The backend verifies it BEFORE any agent runs and commits it only if the run succeeds.
+ * - On close, the keeper submits the latest committed voucher; the contract pays the payee
+ *   exactly that amount and refunds the rest to the user.
+ */
 
-interface ChannelSession {
-    sessionId: string;
+type ChannelStatus = 'open' | 'closing' | 'settled' | 'reclaimed';
+
+interface ChannelRecord {
     channelId: string;
-    userAddress: string;
-    partnerAddress: string;
-    status: 'open' | 'closed';
+    payer: string;
+    payee: string;
+    deposit: bigint;
+    spent: bigint; // cumulative amount of the latest committed voucher
+    latestSignature?: string; // payer signature over (channelId, spent)
+    nonce: number; // vouchers committed
+    expiresAt: Date;
+    status: ChannelStatus;
+    openTxHash: string;
+    closeTxHash?: string;
+    createdAt: Date;
+    updatedAt: Date;
 }
 
-const sessions: Map<string, ChannelSession> = new Map();
+const channels = new Map<string, ChannelRecord>();
+const transactions: Transaction[] = [];
+const locks = new Set<string>();
 
-// Persist channel state when a database is configured, so a restart (e.g. a free-tier
-// host waking from sleep) doesn't lose channels whose deposits are already on-chain.
-async function persistChannel(channel: PaymentChannel, sessionId?: string, depositTxHash?: string) {
+// Stop accepting vouchers shortly before expiry so the keeper still has time to close.
+const VOUCHER_EXPIRY_MARGIN_MS = 5 * 60 * 1000;
+// The keeper closes channels with unpaid vouchers when they get this close to expiry.
+const KEEPER_CLOSE_WINDOW_MS = 30 * 60 * 1000;
+const HALF_ORDER = BigInt('0x7FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF5D576E7357A4501DDFE92F46681B20A0');
+
+function toPublic(rec: ChannelRecord): PaymentChannel {
+    return {
+        channelId: rec.channelId,
+        agentA: rec.payer,
+        agentB: rec.payee,
+        deposit: rec.deposit.toString(),
+        balanceA: (rec.deposit - rec.spent).toString(),
+        balanceB: rec.spent.toString(),
+        nonce: rec.nonce,
+        status: rec.status,
+        expiresAt: rec.expiresAt.toISOString(),
+        openTxHash: rec.openTxHash,
+        settleTxHash: rec.closeTxHash,
+        createdAt: rec.createdAt,
+        updatedAt: rec.updatedAt,
+    };
+}
+
+async function persist(rec: ChannelRecord): Promise<void> {
     const sql = getSQL();
     if (!sql) return;
+    const settledAt = rec.status === 'settled' || rec.status === 'reclaimed' ? new Date() : null;
     await sql`
         INSERT INTO payment_channels
-            (channel_id, session_id, agent_a, agent_b, balance_a, balance_b, nonce, status, deposit_tx_hash, created_at, updated_at, settled_at)
+            (channel_id, session_id, agent_a, agent_b, balance_a, balance_b, nonce, status,
+             deposit_tx_hash, deposit, expires_at, voucher_signature, close_tx_hash,
+             created_at, updated_at, settled_at)
         VALUES
-            (${channel.channelId}, ${sessionId ?? null}, ${channel.agentA}, ${channel.agentB},
-             ${channel.balanceA}, ${channel.balanceB}, ${channel.nonce}, ${channel.status},
-             ${depositTxHash ?? null}, ${channel.createdAt}, NOW(),
-             ${channel.status === 'settled' ? new Date() : null})
+            (${rec.channelId}, ${rec.openTxHash}, ${rec.payer}, ${rec.payee},
+             ${(rec.deposit - rec.spent).toString()}, ${rec.spent.toString()}, ${rec.nonce}, ${rec.status},
+             ${rec.openTxHash.toLowerCase()}, ${rec.deposit.toString()}, ${rec.expiresAt},
+             ${rec.latestSignature ?? null}, ${rec.closeTxHash ?? null},
+             ${rec.createdAt}, NOW(), ${settledAt})
         ON CONFLICT (channel_id) DO UPDATE SET
             balance_a = EXCLUDED.balance_a,
             balance_b = EXCLUDED.balance_b,
             nonce = EXCLUDED.nonce,
             status = EXCLUDED.status,
+            voucher_signature = EXCLUDED.voucher_signature,
+            close_tx_hash = EXCLUDED.close_tx_hash,
             updated_at = NOW(),
-            settled_at = EXCLUDED.settled_at
+            settled_at = COALESCE(payment_channels.settled_at, EXCLUDED.settled_at)
     `;
 }
 
+function requireRecord(channelId: string): ChannelRecord {
+    const rec = channels.get(channelId.toLowerCase());
+    if (!rec) throw new Error('Payment channel not found');
+    return rec;
+}
+
+function normalizeSignature(signature: string): string {
+    let sig: ethers.Signature;
+    try {
+        sig = ethers.Signature.from(signature);
+    } catch {
+        throw new Error('Malformed voucher signature');
+    }
+    if (BigInt(sig.s) > HALF_ORDER) throw new Error('Non-canonical voucher signature');
+    return sig.serialized; // r || s || v (27/28): the format the contract expects
+}
+
 export class ChannelService {
-    // Load open (and recently closed) channels from the database on boot
+    // ------------------------------------------------------------------
+    // Boot
+    // ------------------------------------------------------------------
+
     static async loadFromDatabase(): Promise<number> {
         const sql = getSQL();
         if (!sql) return 0;
+        // Rows without a deposit come from the pre-contract ledger and are ignored.
         const rows = await sql`
-            SELECT channel_id, session_id, agent_a, agent_b, balance_a, balance_b, nonce, status, created_at, updated_at
+            SELECT channel_id, session_id, agent_a, agent_b, balance_b, nonce, status, deposit,
+                   expires_at, voucher_signature, close_tx_hash, created_at, updated_at
             FROM payment_channels
-            WHERE status = 'open' OR updated_at > NOW() - INTERVAL '7 days'
+            WHERE deposit IS NOT NULL
+              AND (status IN ('open', 'closing') OR updated_at > NOW() - INTERVAL '7 days')
         `;
         for (const row of rows) {
-            const channel: PaymentChannel = {
-                channelId: row.channel_id,
-                agentA: row.agent_a,
-                agentB: row.agent_b,
-                balanceA: Number(row.balance_a),
-                balanceB: Number(row.balance_b),
+            const rec: ChannelRecord = {
+                channelId: String(row.channel_id).toLowerCase(),
+                payer: row.agent_a,
+                payee: row.agent_b,
+                deposit: BigInt(row.deposit),
+                spent: BigInt(row.balance_b),
+                latestSignature: row.voucher_signature ?? undefined,
                 nonce: row.nonce,
-                status: row.status,
+                expiresAt: new Date(row.expires_at),
+                status: row.status === 'closing' ? 'open' : row.status,
                 openTxHash: row.session_id,
+                closeTxHash: row.close_tx_hash ?? undefined,
                 createdAt: new Date(row.created_at),
                 updatedAt: new Date(row.updated_at ?? row.created_at),
             };
-            channels.set(channel.channelId, channel);
-            if (row.session_id) {
-                sessions.set(row.session_id, {
-                    sessionId: row.session_id,
-                    channelId: channel.channelId,
-                    userAddress: channel.agentA,
-                    partnerAddress: channel.agentB,
-                    status: channel.status === 'open' ? 'open' : 'closed',
-                });
-            }
+            channels.set(rec.channelId, rec);
         }
         console.log(`[Channel] Loaded ${rows.length} channels from database`);
         return rows.length;
     }
 
-    // True if this deposit tx already funded a channel (checked in the DB when available)
-    static async isDepositUsed(txHash: string): Promise<boolean> {
-        const sql = getSQL();
-        if (!sql) return false;
-        const rows = await sql`SELECT 1 FROM payment_channels WHERE deposit_tx_hash = ${txHash.toLowerCase()} LIMIT 1`;
-        return rows.length > 0;
-    }
+    // ------------------------------------------------------------------
+    // Open: register a channel the user opened on-chain
+    // ------------------------------------------------------------------
 
-    // Open a channel record (called after the deposit has been verified on-chain)
-    static async createSession(
-        userAddress: string,
-        partnerAddress: string,
-        userBalance: string,
-        partnerBalance: string,
-        depositTxHash?: string
-    ): Promise<{ sessionId: string; channelId: string }> {
-        const channelId = generateId();
-        const sessionId = generateId();
+    static async registerOpened(userAddress: string, txHash: string): Promise<PaymentChannel> {
+        if (!channelsEnabled()) throw new Error('Payments are disabled: CHANNEL_CONTRACT_ADDRESS is not configured');
+        if (!/^0x[0-9a-fA-F]{64}$/.test(txHash)) throw new Error('Invalid transaction hash');
 
-        // Store session
-        const session: ChannelSession = {
-            sessionId,
-            channelId,
-            userAddress,
-            partnerAddress,
-            status: 'open',
-        };
-        // Create local channel record
-        const channel: PaymentChannel = {
-            channelId,
-            agentA: userAddress,
-            agentB: partnerAddress,
-            balanceA: parseInt(userBalance),
-            balanceB: parseInt(partnerBalance),
-            nonce: 0,
-            status: 'open',
-            openTxHash: sessionId,
-            createdAt: new Date(),
-            updatedAt: new Date(),
-        };
-        // Persist first: the unique deposit hash rejects a replayed deposit
-        await persistChannel(channel, sessionId, depositTxHash?.toLowerCase());
-        channels.set(channelId, channel);
-        sessions.set(sessionId, session);
-
-        return { sessionId, channelId };
-    }
-
-    // Record a payment: an off-chain state update, no gas
-    static async sendPayment(
-        channelId: string,
-        from: string,
-        to: string,
-        amount: string
-    ): Promise<{ transaction: Transaction; channel: PaymentChannel }> {
-        const channel = channels.get(channelId);
-        if (!channel) throw new Error('Channel not found');
-        if (channel.status !== 'open') throw new Error('Channel is not open');
-
-        const amountNum = parseInt(amount);
-        const fromLower = from.toLowerCase();
-
-        // Validate and update balances (case-insensitive address comparison)
-        if (fromLower === channel.agentA.toLowerCase()) {
-            if (channel.balanceA < amountNum) throw new Error('Insufficient balance');
-            channel.balanceA -= amountNum;
-            channel.balanceB += amountNum;
-        } else if (fromLower === channel.agentB.toLowerCase()) {
-            if (channel.balanceB < amountNum) throw new Error('Insufficient balance');
-            channel.balanceB -= amountNum;
-            channel.balanceA += amountNum;
-        } else {
-            throw new Error('Sender not in channel');
+        const provider = getProvider();
+        let receipt: ethers.TransactionReceipt | null = null;
+        for (let i = 0; i < 30 && !receipt; i++) {
+            receipt = await provider.getTransactionReceipt(txHash);
+            if (!receipt) await new Promise((r) => setTimeout(r, 2000));
         }
+        if (!receipt) throw new Error('Channel-open transaction not found or not yet mined');
+        if (receipt.status !== 1) throw new Error('Channel-open transaction failed');
 
-        channel.nonce++;
-        channel.updatedAt = new Date();
-        channels.set(channelId, channel);
-        await persistChannel(channel);
+        const log = receipt.logs.find(
+            (l) => l.address.toLowerCase() === config.channelContract.toLowerCase()
+                && l.topics[0] === channelInterface.getEvent('ChannelOpened')!.topicHash
+        );
+        if (!log) throw new Error('Transaction did not open a channel on the configured contract');
+        const parsed = channelInterface.parseLog(log)!;
+        const channelId = String(parsed.args.channelId).toLowerCase();
+        const payer = String(parsed.args.payer);
+        if (payer.toLowerCase() !== userAddress.toLowerCase()) throw new Error('Channel was opened by a different wallet');
 
-        // Create transaction record
-        const tx: Transaction = {
-            id: generateId(),
+        const existing = channels.get(channelId);
+        if (existing) return toPublic(existing);
+
+        // Trust the contract state, not just the event
+        const onchain = await getChannelContract().channels(channelId);
+        if (onchain.payer.toLowerCase() !== payer.toLowerCase()) throw new Error('Channel state mismatch');
+        if (onchain.closed) throw new Error('Channel is already closed on-chain');
+
+        const now = new Date();
+        const rec: ChannelRecord = {
             channelId,
-            from,
-            to,
-            amount: amountNum,
-            stateNonce: channel.nonce,
-            createdAt: new Date(),
+            payer: ethers.getAddress(payer),
+            payee: ethers.getAddress(await getChannelContract().payee()),
+            deposit: BigInt(onchain.deposit),
+            spent: BigInt(onchain.claimed),
+            nonce: 0,
+            expiresAt: new Date(Number(onchain.expiresAt) * 1000),
+            status: 'open',
+            openTxHash: txHash,
+            createdAt: now,
+            updatedAt: now,
         };
-        transactions.push(tx);
-
-        console.log(`[Channel] Payment: ${amount} ${from.slice(0, 10)}... -> ${to.slice(0, 10)}... (nonce: ${channel.nonce})`);
-
-        return { transaction: tx, channel };
+        await persist(rec);
+        channels.set(channelId, rec);
+        console.log(`[Channel] Registered ${channelId.slice(0, 10)}... deposit ${ethers.formatEther(rec.deposit)} ETH, expires ${rec.expiresAt.toISOString()}`);
+        return toPublic(rec);
     }
 
-    // Canonical final-state message the payer signs (personal_sign) to close a channel.
-    static async getCloseMessage(channelId: string): Promise<{ message: string; payer: string; channel: PaymentChannel }> {
-        const channel = channels.get(channelId);
-        if (!channel) throw new Error('Channel not found');
-        if (channel.status === 'settled') throw new Error('Channel already settled');
+    // ------------------------------------------------------------------
+    // Vouchers
+    // ------------------------------------------------------------------
 
+    /** EIP-712 payload for a voucher; the frontend passes it to eth_signTypedData_v4 as is. */
+    static voucherTypedData(channelId: string, cumulativeAmount: bigint) {
+        return {
+            domain: voucherDomain(),
+            types: VOUCHER_TYPES,
+            primaryType: 'Voucher' as const,
+            message: { channelId, cumulativeAmount: cumulativeAmount.toString() },
+        };
+    }
+
+    /** Check that the payer's open channel can cover `amount`, and return the voucher to sign. */
+    static quote(channelId: string, payer: string, amount: bigint) {
+        const rec = requireRecord(channelId);
+        if (rec.status !== 'open') throw new Error('Payment channel is not open');
+        if (rec.payer.toLowerCase() !== payer.toLowerCase()) throw new Error('This payment channel does not belong to your wallet');
+        if (rec.expiresAt.getTime() - Date.now() < VOUCHER_EXPIRY_MARGIN_MS) {
+            throw new Error('Payment channel is about to expire. Open a new one.');
+        }
+        const cumulative = rec.spent + amount;
+        if (cumulative > rec.deposit) {
+            throw new Error(`Insufficient channel balance: needs ${ethers.formatEther(amount)} ETH, ${ethers.formatEther(rec.deposit - rec.spent)} ETH left`);
+        }
+        return {
+            previousAmount: rec.spent.toString(),
+            amount: amount.toString(),
+            cumulativeAmount: cumulative.toString(),
+            typedData: this.voucherTypedData(rec.channelId, cumulative),
+        };
+    }
+
+    /**
+     * Verify a payer-signed voucher for exactly `spent + amount`. Throws if anything is off.
+     * Returns the normalized signature to commit later.
+     */
+    static verifyVoucher(channelId: string, payer: string, amount: bigint, cumulativeAmount: string, signature: string): string {
+        const q = this.quote(channelId, payer, amount); // re-checks ownership, expiry, balance
+        if (cumulativeAmount !== q.cumulativeAmount) {
+            throw new Error('Voucher amount does not match the quoted price (the channel may have changed; request a new quote)');
+        }
+        const normalized = normalizeSignature(signature);
+        const { domain, types, message } = q.typedData;
+        const signer = ethers.verifyTypedData(domain, types, message, normalized);
+        if (signer.toLowerCase() !== payer.toLowerCase()) throw new Error('Voucher is not signed by the channel payer');
+        return normalized;
+    }
+
+    /** Record a verified voucher after the paid work succeeded. */
+    static async commitVoucher(
+        channelId: string,
+        cumulativeAmount: string,
+        signature: string,
+        payments: { agentWallet: string; amount: bigint; serviceType: string }[]
+    ): Promise<PaymentChannel> {
+        const rec = requireRecord(channelId);
+        const cumulative = BigInt(cumulativeAmount);
+        if (rec.status !== 'open') throw new Error('Payment channel is not open');
+        if (cumulative <= rec.spent || cumulative > rec.deposit) throw new Error('Stale or invalid voucher');
+
+        rec.spent = cumulative;
+        rec.latestSignature = signature;
+        rec.nonce++;
+        rec.updatedAt = new Date();
+        await persist(rec);
+
+        for (const p of payments) {
+            transactions.push({
+                id: generateId(),
+                channelId: rec.channelId,
+                from: rec.payer,
+                to: p.agentWallet,
+                amount: p.amount.toString(),
+                serviceType: p.serviceType,
+                stateNonce: rec.nonce,
+                createdAt: new Date(),
+            });
+        }
+        console.log(`[Channel] Voucher #${rec.nonce} committed on ${rec.channelId.slice(0, 10)}...: cumulative ${ethers.formatEther(cumulative)} ETH (off-chain, no gas)`);
+        return toPublic(rec);
+    }
+
+    /** One paid run at a time per channel, so two quotes can't race for the same cumulative amount. */
+    static tryLock(channelId: string): boolean {
+        const key = channelId.toLowerCase();
+        if (locks.has(key)) return false;
+        locks.add(key);
+        return true;
+    }
+
+    static unlock(channelId: string): void {
+        locks.delete(channelId.toLowerCase());
+    }
+
+    // ------------------------------------------------------------------
+    // Close (keeper submits the latest voucher) and chain sync
+    // ------------------------------------------------------------------
+
+    /** Message the payer signs (personal_sign, no gas) to ask the keeper to close now. */
+    static async getCloseMessage(channelId: string): Promise<{ message: string; payer: string }> {
+        const rec = requireRecord(channelId);
+        await this.syncWithChain(rec);
+        if (rec.status !== 'open') throw new Error(`Channel is ${rec.status}`);
         const message = [
             'Rogue Capital: close payment channel',
-            `Channel: ${channel.channelId}`,
-            `Payer: ${channel.agentA}`,
-            `Payee: ${channel.agentB}`,
-            `Payer balance (wei): ${channel.balanceA}`,
-            `Payee balance (wei): ${channel.balanceB}`,
-            `State nonce: ${channel.nonce}`,
-            `Chain ID: ${config.baseSepolia.chainId}`,
+            `Channel: ${rec.channelId}`,
+            `Pay to platform (wei): ${rec.spent}`,
+            `Refund to you (wei): ${rec.deposit - rec.spent}`,
+            `Vouchers: ${rec.nonce}`,
+            `Chain ID: ${config.chain.id}`,
         ].join('\n');
-
-        return { message, payer: channel.agentA, channel };
+        return { message, payer: rec.payer };
     }
 
-    // Close a channel using the payer's wallet signature over the final state.
-    // The server never signs on the user's behalf.
     static async closeWithSignature(channelId: string, signature: string): Promise<PaymentChannel> {
-        const { message, payer, channel } = await this.getCloseMessage(channelId);
-
+        const rec = requireRecord(channelId);
+        const { message, payer } = await this.getCloseMessage(channelId);
         let recovered: string;
         try {
             recovered = ethers.verifyMessage(message, signature);
         } catch {
             throw new Error('Invalid signature');
         }
-        if (recovered.toLowerCase() !== payer.toLowerCase()) {
-            throw new Error('Signature does not match the channel payer');
-        }
-
-        channel.status = 'settled';
-        channel.updatedAt = new Date();
-        channels.set(channelId, channel);
-        await persistChannel(channel);
-
-        for (const [key, s] of sessions) {
-            if (s.channelId === channelId) sessions.delete(key);
-        }
-
-        console.log(`[Channel] Closed ${channelId.slice(0, 10)}... with payer signature (nonce ${channel.nonce})`);
-        return channel;
+        if (recovered.toLowerCase() !== payer.toLowerCase()) throw new Error('Signature does not match the channel payer');
+        await this.keeperClose(rec);
+        return toPublic(rec);
     }
 
-    // Get all sessions for a specific user address
-    static async getUserSessions(userAddress: string): Promise<ChannelSession[]> {
-        const userSessions: ChannelSession[] = [];
+    private static async keeperClose(rec: ChannelRecord): Promise<void> {
+        if (rec.status !== 'open') throw new Error(`Channel is ${rec.status}`);
+        if (!this.tryLock(rec.channelId)) throw new Error('A paid run is in progress on this channel; try again shortly');
+        rec.status = 'closing';
+        try {
+            const sig = rec.spent > 0n ? rec.latestSignature : '0x';
+            if (rec.spent > 0n && !sig) throw new Error('No voucher signature stored for the amount owed');
+            const tx = await keeperContract().close(rec.channelId, rec.spent, sig);
+            const receipt = await tx.wait();
+            if (!receipt || receipt.status !== 1) throw new Error('Close transaction failed');
+            rec.status = 'settled';
+            rec.closeTxHash = tx.hash;
+            rec.updatedAt = new Date();
+            await persist(rec);
+            console.log(`[Channel] Keeper closed ${rec.channelId.slice(0, 10)}...: paid ${ethers.formatEther(rec.spent)} ETH, tx ${tx.hash}`);
+        } catch (error) {
+            if (rec.status === 'closing') rec.status = 'open';
+            throw error;
+        } finally {
+            this.unlock(rec.channelId);
+        }
+    }
 
-        for (const [_, session] of sessions) {
-            if (session.userAddress.toLowerCase() === userAddress.toLowerCase() ||
-                session.partnerAddress.toLowerCase() === userAddress.toLowerCase()) {
-                userSessions.push(session);
+    /** If the channel was closed on-chain by someone else (payer reclaim after expiry), reflect it. */
+    private static async syncWithChain(rec: ChannelRecord): Promise<void> {
+        if (rec.status !== 'open' || !channelsEnabled()) return;
+        const onchain = await getChannelContract().channels(rec.channelId);
+        if (onchain.closed) {
+            rec.status = 'reclaimed';
+            rec.updatedAt = new Date();
+            await persist(rec);
+        }
+    }
+
+    /** Close channels that owe the payee and are near expiry. Needs the process to be awake. */
+    static startKeeperJob(intervalMs = 5 * 60 * 1000): void {
+        if (!config.keeperPrivateKey || !channelsEnabled()) {
+            console.warn('[Channel] Keeper job not started (KEEPER_PRIVATE_KEY or CHANNEL_CONTRACT_ADDRESS missing)');
+            return;
+        }
+        const tick = async () => {
+            for (const rec of channels.values()) {
+                if (rec.status !== 'open') continue;
+                const left = rec.expiresAt.getTime() - Date.now();
+                try {
+                    if (left <= 0) await this.syncWithChain(rec);
+                    else if (rec.spent > 0n && left < KEEPER_CLOSE_WINDOW_MS) await this.keeperClose(rec);
+                } catch (error) {
+                    console.error(`[Channel] Keeper job failed for ${rec.channelId.slice(0, 10)}...:`, error instanceof Error ? error.message : error);
+                }
             }
-        }
-
-        return userSessions;
-    }
-
-    // Get channel by ID
-    static async getChannel(channelId: string): Promise<PaymentChannel | null> {
-        return channels.get(channelId) || null;
-    }
-
-    // Get channel state
-    static async getState(channelId: string): Promise<StateUpdate | null> {
-        const channel = channels.get(channelId);
-        if (!channel) return null;
-
-        return {
-            channelId,
-            nonce: channel.nonce,
-            balances: {
-                [channel.agentA]: channel.balanceA,
-                [channel.agentB]: channel.balanceB,
-            },
-            timestamp: Date.now(),
         };
+        setInterval(tick, intervalMs).unref();
+        console.log('[Channel] Keeper job started');
     }
 
-    // Get all transactions, optionally filtered by channelId
+    // ------------------------------------------------------------------
+    // Reads
+    // ------------------------------------------------------------------
+
+    static async getChannel(channelId: string): Promise<PaymentChannel | null> {
+        const rec = channels.get(channelId.toLowerCase());
+        return rec ? toPublic(rec) : null;
+    }
+
+    static async getUserChannels(address: string): Promise<PaymentChannel[]> {
+        return Array.from(channels.values())
+            .filter((c) => c.payer.toLowerCase() === address.toLowerCase())
+            .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+            .map(toPublic);
+    }
+
     static async getTransactions(channelId?: string, limit = 50, offset = 0): Promise<Transaction[]> {
-        let filtered = transactions;
-
-        // If first arg is a number (legacy call), treat as limit
-        if (typeof channelId === 'number') {
-            const legacyLimit = channelId;
-            const legacyOffset = limit || 0;
-            return transactions.slice(legacyOffset, legacyOffset + legacyLimit);
-        }
-
-        if (channelId) {
-            filtered = transactions.filter(t => t.channelId === channelId);
-        }
-
-        return filtered.slice(offset, offset + limit);
+        const list = channelId ? transactions.filter((t) => t.channelId === channelId.toLowerCase()) : transactions;
+        return list.slice().reverse().slice(offset, offset + limit);
     }
 
-    // Get gas savings metrics
-    static async getSavingsMetrics() {
-        const totalTxs = transactions.length;
-        const uniqueChannels = new Set(transactions.map((t) => t.channelId)).size;
-
-        // ASSUMED costs, not measured: ~$5 per on-chain tx vs ~$0.10 per channel
-        const onChainCostPerTx = 5;
-        const yellowCostPerChannel = 0.10;
-
-        const onChainCostUsd = totalTxs * onChainCostPerTx;
-        const yellowCostUsd = uniqueChannels * yellowCostPerChannel;
-        const savingsUsd = Math.max(0, onChainCostUsd - yellowCostUsd);
-        const savingsPercent = onChainCostUsd > 0 ? (savingsUsd / onChainCostUsd) * 100 : 0;
-
+    /** Usage counts; the frontend turns them into gas using the measured benchmark. */
+    static async getUsageMetrics() {
+        const all = Array.from(channels.values());
         return {
-            totalTransactions: totalTxs,
-            onChainCostUsd: Math.round(onChainCostUsd * 100) / 100,
-            yellowCostUsd: Math.round(yellowCostUsd * 100) / 100,
-            savingsUsd: Math.round(savingsUsd * 100) / 100,
-            savingsPercent: Math.round(savingsPercent * 100) / 100,
+            totalTransactions: all.reduce((n, c) => n + c.nonce, 0),
+            channels: all.length,
+            closedChannels: all.filter((c) => c.status === 'settled' || c.status === 'reclaimed').length,
             lastUpdated: new Date(),
         };
     }
-
-
 }
