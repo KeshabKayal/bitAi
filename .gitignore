@@ -9,3 +9,6 @@ __pycache__/
 .venv/
 
 pdf_doc/
+
+# Editor/agent scratch files
+tmpclaude-*
