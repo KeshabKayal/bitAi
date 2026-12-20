@@ -24,27 +24,19 @@ export const config = {
     // fallback response instead of an error. Never used for any other failure.
     demoMode: process.env.DEMO_MODE === 'true',
 
-    // Base Sepolia Testnet (for on-chain settlement)
+    // Base Sepolia testnet (deposit verification)
     baseSepolia: {
         rpcUrl: process.env.BASE_SEPOLIA_RPC || 'https://sepolia.base.org',
         chainId: parseInt(process.env.BASE_SEPOLIA_CHAIN_ID || '84532', 10),
         explorer: process.env.BASE_SEPOLIA_EXPLORER || 'https://sepolia.basescan.org',
     },
 
-    // Token Contract on Base Sepolia (deprecated - using native ETH)
-    usdcContract: process.env.USDC_CONTRACT_ADDRESS || '0x036CbD53842c5426634e7929541eC2318f3dCF7e',
-
     // Platform wallet (receives client deposits). Must be an address you control:
     // if unset, deposits are disabled rather than sent to a burn address.
     platformWallet: process.env.PLATFORM_WALLET || '',
 
-    // Database (Neon Serverless or PostgreSQL)
+    // Neon Postgres (serverless HTTP driver). Unset = in-memory mode.
     databaseUrl: process.env.DATABASE_URL || '',
-    dbHost: process.env.DB_HOST || 'localhost',
-    dbPort: parseInt(process.env.DB_PORT || '5432', 10),
-    dbName: process.env.DB_NAME || 'agentswarm',
-    dbUser: process.env.DB_USER || 'postgres',
-    dbPassword: process.env.DB_PASSWORD || '',
-    enableDatabase: process.env.ENABLE_DATABASE === 'true' || !!process.env.DATABASE_URL,
+    enableDatabase: !!process.env.DATABASE_URL,
 };
 
