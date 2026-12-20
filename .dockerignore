@@ -1,0 +1,14 @@
+**/node_modules
+**/.env
+**/.env.*
+!**/.env.example
+**/__pycache__
+**/*.pyc
+.git
+frontend
+docs
+benchmarks
+contracts
+backend/dist
+pdf_doc
+*.md
