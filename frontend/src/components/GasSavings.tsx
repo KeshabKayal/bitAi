@@ -55,18 +55,18 @@ export function GasSavings() {
             <TrendingUp className="w-6 h-6 text-black" />
           </div>
           <h1 className="text-4xl font-bold">
-            <span className="text-white">Gas Savings</span>
-            <span className="text-yellow-400 ml-2">Analysis</span>
+            <span className="text-white">Gas Cost</span>
+            <span className="text-yellow-400 ml-2">Estimate</span>
           </h1>
         </div>
         <p className="text-gray-400 text-lg">
-          Real-time comparison: Yellow Network vs Traditional L1 Blockchain
+          Estimate only: one on-chain transfer per task vs. batching tasks in a payment channel. Uses assumed costs ($5 per on-chain transaction, $0.10 per channel), not measured gas.
         </p>
       </motion.div>
 
       {/* Main Comparison Cards */}
       <div className="grid md:grid-cols-2 gap-8">
-        {/* Without Yellow */}
+        {/* One on-chain transfer per task */}
         <motion.div
           initial={{ opacity: 0, x: -30 }}
           animate={{ opacity: 1, x: 0 }}
@@ -80,20 +80,20 @@ export function GasSavings() {
                 <AlertCircle className="w-5 h-5 text-white" />
               </div>
               <div>
-                <h3 className="text-xl font-semibold text-red-400">Standard L1 Transaction</h3>
-                <p className="text-sm text-gray-500">Traditional On-Chain Gas Fees</p>
+                <h3 className="text-xl font-semibold text-red-400">One Transfer per Task</h3>
+                <p className="text-sm text-gray-500">Assumed on-chain cost</p>
               </div>
             </div>
             <div className="text-6xl font-bold text-red-400 mb-3">
               ${savings.onChainCostUsd.toFixed(2)}
             </div>
             <div className="text-gray-500">
-              {savings.totalTransactions} transactions × ~$5.00 avg gas
+              {savings.totalTransactions} payments × $5.00 assumed per tx
             </div>
           </div>
         </motion.div>
 
-        {/* With Yellow */}
+        {/* Batched in a payment channel */}
         <motion.div
           initial={{ opacity: 0, x: 30 }}
           animate={{ opacity: 1, x: 0 }}
@@ -107,15 +107,15 @@ export function GasSavings() {
                 <CheckCircle2 className="w-5 h-5 text-white" />
               </div>
               <div>
-                <h3 className="text-xl font-semibold text-emerald-400">Yellow State Channels</h3>
-                <p className="text-sm text-gray-500">Off-chain High Frequency Trading</p>
+                <h3 className="text-xl font-semibold text-emerald-400">Payment Channel</h3>
+                <p className="text-sm text-gray-500">Per-task payments recorded off-chain</p>
               </div>
             </div>
             <div className="text-6xl font-bold text-emerald-400 mb-3">
               ${savings.yellowCostUsd.toFixed(2)}
             </div>
             <div className="text-gray-500">
-              Open Channel + {savings.totalTransactions} txs + Settlement
+              $0.10 assumed per channel, {savings.totalTransactions} off-chain payments
             </div>
           </div>
         </motion.div>
@@ -137,7 +137,7 @@ export function GasSavings() {
           <div className="relative z-10">
             <div className="flex items-center justify-center gap-2 mb-6">
               <Sparkles className="w-6 h-6 text-yellow-400" />
-              <h2 className="text-2xl font-semibold">Total Capital Preserved</h2>
+              <h2 className="text-2xl font-semibold">Estimated Savings</h2>
               <Sparkles className="w-6 h-6 text-yellow-400" />
             </div>
 
@@ -153,11 +153,11 @@ export function GasSavings() {
             <Badge
               className="text-lg py-2 px-6 bg-gradient-to-r from-yellow-500/20 to-orange-500/20 border-yellow-500/30 text-yellow-400"
             >
-              {savings.savingsPercent.toFixed(2)}% Efficiency Gain
+              {savings.savingsPercent.toFixed(2)}% (estimated)
             </Badge>
 
             <p className="text-gray-400 max-w-xl mx-auto mt-6 leading-relaxed">
-              By utilizing state channels, we eliminate gas costs for intermediate transactions, making high-frequency agent interactions economically viable.
+              Per-task payments are recorded in the channel ledger instead of being sent on-chain, so only the deposit touches the chain. The figures above use the assumed costs stated at the top.
             </p>
           </div>
         </div>

@@ -31,21 +31,9 @@ export function Footer() {
                         </a>
                     </div>
 
-                    {/* Right: Powered by Yellow */}
-                    <div className="flex items-center gap-2">
-                        <span className="text-gray-400">Powered by</span>
-                        <a
-                            href="https://www.yellow.org"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="flex items-center hover:opacity-80 transition-opacity"
-                        >
-                            <img
-                                src="/src/Screenshot_2026-02-07_235743-removebg-preview.png"
-                                alt="Yellow"
-                                className="h-10 object-contain"
-                            />
-                        </a>
+                    {/* Right: Network */}
+                    <div className="flex items-center gap-2 text-gray-400">
+                        Base Sepolia testnet
                     </div>
                 </div>
             </div>

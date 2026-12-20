@@ -354,7 +354,7 @@ export function AgentCard({ agent, wallet }: Props) {
         inputPayload.target_lang = 'hi';
       }
 
-      // Execute via Orchestrator (Workflows) to support state channels
+      // Execute via the orchestrator so the run is paid from the user's channel
       // We force a single-step workflow targeting this specific agent
       const response = await api.executeWorkflow({
         orchestratorWallet: wallet.address, // Initiator

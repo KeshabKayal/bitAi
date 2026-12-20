@@ -276,7 +276,7 @@ export function WalletConnect({ wallet, connectWallet, disconnectWallet, refresh
                 <CardHeader>
                     <div className="flex items-center justify-between">
                         <div>
-                            <CardTitle>Yellow Network Channels</CardTitle>
+                            <CardTitle>Payment Channels</CardTitle>
                             <CardDescription>
                                 Active payment channels for agent workflows
                             </CardDescription>

@@ -380,7 +380,7 @@ export function PaymentDashboard({ wallet }: Props) {
         >
           <div className="p-6 border-b border-white/5">
             <h3 className="text-lg font-semibold">Payment Channels</h3>
-            <p className="text-sm text-gray-400">Your Yellow Network state channels</p>
+            <p className="text-sm text-gray-400">Your payment channels (off-chain ledger, funded by an on-chain deposit)</p>
           </div>
           <div className="p-6">
             {wallet.channels.length === 0 ? (

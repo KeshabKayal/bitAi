@@ -451,8 +451,8 @@ export function WorkflowBuilder({ wallet, refreshBalance }: Omit<WorkflowBuilder
                   </div>
                   {result.settlement.status === 'open' && (
                     <div className="glass rounded-lg p-3 text-blue-300 text-xs">
-                      Gas Savings: All {result.steps.length} payments are batched in this channel.
-                      Settle when ready via your Wallet page.
+                      {result.steps.length} payment(s) recorded off-chain in this channel, with no gas per task.
+                      Close it from the Wallet page with one wallet signature.
                     </div>
                   )}
                   {result.settlement.txHash && (

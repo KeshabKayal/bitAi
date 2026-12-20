@@ -77,24 +77,21 @@ async function startServer() {
   
     Environment: ${config.nodeEnv}
     Port: ${config.port}
-    Yellow Network: ${config.yellowWsUrl}
     Database: ${config.databaseUrl ? 'Neon (connected)' : 'In-memory'}
-  
+    Demo mode: ${config.demoMode ? 'on (Gemini outages get labeled fallbacks)' : 'off'}
+    CORS origins: ${config.corsOrigins.join(', ')}
+
   Available endpoints:
     - GET  /health
-    - POST /api/agents/register
     - GET  /api/agents
     - GET  /api/agents/:wallet
-    - POST /api/payments/channel/open
-    - POST /api/payments/transfer
+    - POST /api/agents/register          (admin)
+    - POST /api/wallet/:address/fund-channel
+    - POST /api/orchestrator/workflow
     - POST /api/payments/settle
+    - POST /api/payments/settle/confirm
     - GET  /api/analytics/savings
     - GET  /api/analytics/transactions
-    - POST /api/orchestrator/workflow
-    - GET  /api/orchestrator/pricing/:serviceType
-    - POST /api/wallet/connect
-    - GET  /api/wallet/:address/balance
-    - POST /api/wallet/:address/fund-channel
   
   ================================================
   `);
