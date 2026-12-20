@@ -3,6 +3,7 @@ import { ethers } from 'ethers';
 import { generateId } from '../utils/blockchain';
 import { getSQL } from './DatabaseService';
 import { DemoService } from './DemoService';
+import { AGENT_CATALOG, payoutAddressFor } from '../config/agentCatalog';
 import { config } from '../config';
 
 // In-memory cache (used when database not available or for fast lookups)
@@ -98,6 +99,8 @@ export class AgentService {
                 await sql`
                     INSERT INTO agents (id, wallet, services, pricing, reputation, active, created_at)
                     VALUES (${agent.id}, ${agent.wallet}, ${JSON.stringify(services)}, ${JSON.stringify(pricing)}, ${agent.reputation}, ${agent.active}, ${agent.createdAt})
+                    ON CONFLICT (wallet) DO UPDATE
+                    SET services = EXCLUDED.services, pricing = EXCLUDED.pricing, active = true, updated_at = NOW()
                 `;
                 console.log(`[Agent] Saved to database: ${agent.wallet.slice(0, 10)}...`);
             } catch (error) {
@@ -111,6 +114,33 @@ export class AgentService {
         console.log(`[Agent] Registered: ${agent.wallet.slice(0, 10)}... | Services: ${services.map(s => s.type).join(', ')}`);
 
         return agent;
+    }
+
+    /**
+     * Make sure every agent the Python server implements is registered.
+     * Runs on boot; safe to repeat (skips service types that already have an active agent).
+     */
+    static async seedCatalog(): Promise<number> {
+        await this.ensureCacheInitialized();
+        const activeTypes = new Set(
+            Array.from(agentsCache.values())
+                .filter((a) => a.active)
+                .flatMap((a) => a.services.map((s) => s.type as string))
+        );
+
+        let seeded = 0;
+        for (const entry of AGENT_CATALOG) {
+            const type = entry.services[0].type;
+            if (activeTypes.has(type)) continue;
+            try {
+                await this.register(entry.services, entry.pricing, payoutAddressFor(type));
+                seeded++;
+            } catch (error) {
+                console.error(`[Agent] Failed to seed ${type}:`, error);
+            }
+        }
+        console.log(`[Agent] Seed check complete: ${seeded} registered, ${AGENT_CATALOG.length - seeded} already present`);
+        return seeded;
     }
 
     /**

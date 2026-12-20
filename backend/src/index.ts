@@ -12,6 +12,7 @@ import walletRouter from './routes/wallet';
 
 // Import database service
 import { initDatabase } from './services/DatabaseService';
+import { AgentService } from './services/AgentService';
 
 const app = express();
 
@@ -64,6 +65,9 @@ async function startServer() {
   } else {
     console.log('[Database] No DATABASE_URL configured - running in memory mode');
   }
+
+  // Register the agents the Python server implements, so the marketplace is never empty
+  await AgentService.seedCatalog();
 
   app.listen(config.port, () => {
     console.log(`
