@@ -1,4 +1,4 @@
-import { YellowService } from './YellowService';
+import { ChannelService } from './ChannelService';
 import { TransactionLogger } from './TransactionLogger';
 import { generateId } from '../utils/blockchain';
 import {
@@ -27,8 +27,8 @@ export class PaymentService {
     ) {
         const amountInUnits = PaymentService.toUnits(amount).toString();
 
-        // Execute payment via Yellow
-        const result = await YellowService.sendPayment(
+        // Record the payment in the channel ledger (off-chain)
+        const result = await ChannelService.sendPayment(
             channelId,
             from,
             to,
@@ -41,7 +41,7 @@ export class PaymentService {
             toWallet: actualRecipient || to,
             amount,
             channelId,
-            gasCost: 0, // Yellow state channels = 0 gas
+            gasCost: 0, // off-chain ledger update, no gas
             status: 'completed'
         });
 
@@ -52,14 +52,14 @@ export class PaymentService {
      * Get channel state
      */
     static async getChannel(channelId: string) {
-        return await YellowService.getChannel(channelId);
+        return await ChannelService.getChannel(channelId);
     }
 
     /**
      * Get channel state update
      */
     static async getState(channelId: string) {
-        return await YellowService.getState(channelId);
+        return await ChannelService.getState(channelId);
     }
 
     /**

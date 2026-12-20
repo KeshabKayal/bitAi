@@ -1,5 +1,5 @@
 import { Router, Request, Response } from 'express';
-import { YellowService } from '../services/YellowService';
+import { ChannelService } from '../services/ChannelService';
 import { ApiResponse, PaymentChannel } from '../types';
 
 const router = Router();
@@ -8,7 +8,7 @@ const router = Router();
 router.get('/channel/:channelId', async (req: Request, res: Response) => {
     try {
         const channelId = req.params.channelId as string;
-        const channel = await YellowService.getChannel(channelId);
+        const channel = await ChannelService.getChannel(channelId);
 
         if (!channel) {
             res.status(404).json({
@@ -40,7 +40,7 @@ router.post('/settle', async (req: Request, res: Response) => {
             return;
         }
 
-        const { message, payer } = await YellowService.getCloseMessage(channel_id);
+        const { message, payer } = await ChannelService.getCloseMessage(channel_id);
         res.json({
             success: true,
             data: {
@@ -65,7 +65,7 @@ router.post('/settle/confirm', async (req: Request, res: Response) => {
             return;
         }
 
-        const channel = await YellowService.closeWithSignature(channel_id, signature);
+        const channel = await ChannelService.closeWithSignature(channel_id, signature);
         res.json({
             success: true,
             data: {
@@ -91,7 +91,7 @@ router.get('/channel/:channelId/transactions', async (req: Request, res: Respons
         const limit = parseInt(req.query.limit as string) || 50;
         const offset = parseInt(req.query.offset as string) || 0;
 
-        const transactions = await YellowService.getTransactions(channelId, limit, offset);
+        const transactions = await ChannelService.getTransactions(channelId, limit, offset);
 
         res.json({
             success: true,
@@ -114,7 +114,7 @@ router.get('/channel/:channelId/transactions', async (req: Request, res: Respons
 router.get('/channels', async (_req: Request, res: Response) => {
     try {
         // Get savings metrics which includes channel count
-        const metrics = await YellowService.getSavingsMetrics();
+        const metrics = await ChannelService.getSavingsMetrics();
 
         res.json({
             success: true,

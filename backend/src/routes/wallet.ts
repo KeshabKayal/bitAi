@@ -1,6 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { WalletService } from '../services/WalletService';
-import { YellowService } from '../services/YellowService';
+import { ChannelService } from '../services/ChannelService';
 import { config } from '../config';
 
 const router = Router();
@@ -80,7 +80,7 @@ router.get('/:address/balance', async (req: Request, res: Response) => {
     }
 });
 
-// GET /api/wallet/:address/channels - Get active Yellow channels
+// GET /api/wallet/:address/channels - Get payment channels
 router.get('/:address/channels', async (req: Request, res: Response) => {
     try {
         const address = req.params.address as string;
@@ -169,7 +169,7 @@ router.get('/:address/spending', async (req: Request, res: Response) => {
         const channelSummaries = [];
 
         for (const channel of channels) {
-            const fullChannel = await YellowService.getChannel(channel.channelId);
+            const fullChannel = await ChannelService.getChannel(channel.channelId);
             if (fullChannel) {
                 // Calculate how much was spent (difference from initial balance)
                 const isAgentA = fullChannel.agentA.toLowerCase() === address.toLowerCase();
@@ -186,7 +186,7 @@ router.get('/:address/spending', async (req: Request, res: Response) => {
         }
 
         // Get transactions to calculate per-service spending
-        const transactions = await YellowService.getTransactions();
+        const transactions = await ChannelService.getTransactions();
         const userTransactions = transactions.filter(
             tx => tx.from.toLowerCase() === address.toLowerCase()
         );

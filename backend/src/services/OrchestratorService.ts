@@ -1,7 +1,7 @@
 import { AgentService } from './AgentService';
 import { PaymentService, RevenueShareService } from './PaymentService';
 import { TransactionLogger } from './TransactionLogger';
-import { YellowService } from './YellowService';
+import { ChannelService } from './ChannelService';
 import { ContributionMetrics } from '../types';
 
 // Workflow step definition
@@ -73,7 +73,7 @@ export class OrchestratorService {
             if (!channelId) {
                 throw new Error('A funded payment channel is required. Open one in the Wallet tab.');
             }
-            const channel = await YellowService.getChannel(channelId);
+            const channel = await ChannelService.getChannel(channelId);
             if (!channel || channel.status !== 'open') {
                 throw new Error('Payment channel not found or already closed');
             }

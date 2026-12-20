@@ -1,122 +1,43 @@
-import WebSocket from 'ws';
 import { ethers } from 'ethers';
 import { config } from '../config';
 import { PaymentChannel, StateUpdate, Transaction } from '../types';
 import { generateId } from '../utils/blockchain';
 
-// Import Nitrolite SDK - use what works with our types
-import {
-    createAppSessionMessage,
-    parseAnyRPCResponse,
-    generateChannelNonce,
-} from '@erc7824/nitrolite';
-
-// FIX: Patch BigInt serialization for JSON.stringify used by SDK
-(BigInt.prototype as any).toJSON = function () {
-    return this.toString();
-};
-
-// In-memory storage
+// Off-chain payment-channel ledger (in memory).
+// A channel is funded by a verified on-chain deposit; each task payment moves balance
+// from payer to payee here with an incrementing state nonce; the payer closes it by
+// signing the final state with their wallet.
 const channels: Map<string, PaymentChannel> = new Map();
 const transactions: Transaction[] = [];
 
-// Yellow Ledger - PROOF of ClearNode communication
-interface YellowLedgerEntry {
-    timestamp: string;
-    type: 'connection' | 'session_created' | 'payment' | 'rpc_response' | 'settlement';
-    message: string;
-    data: unknown;
-    signature?: string;
-}
-const yellowLedger: YellowLedgerEntry[] = [];
-
-interface YellowSession {
+interface ChannelSession {
     sessionId: string;
     channelId: string;
     userAddress: string;
     partnerAddress: string;
-    status: 'connecting' | 'connected' | 'session_created' | 'closed';
-    nonce: bigint;
+    status: 'open' | 'closed';
 }
 
-const sessions: Map<string, YellowSession> = new Map();
+const sessions: Map<string, ChannelSession> = new Map();
 
-export class YellowService {
-    private static ws: WebSocket | null = null;
-    private static connectionPromise: Promise<void> | null = null;
-
-    // Connect to Yellow ClearNode
-    static async connect(): Promise<void> {
-        if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-            return;
-        }
-
-        if (this.connectionPromise) {
-            return this.connectionPromise;
-        }
-
-        this.connectionPromise = new Promise((resolve, reject) => {
-            console.log(`[Yellow] Connecting to: ${config.yellowWsUrl}`);
-
-            this.ws = new WebSocket(config.yellowWsUrl);
-
-            this.ws.onopen = () => {
-                console.log('[Yellow] Connected to ClearNode!');
-                yellowLedger.push({
-                    timestamp: new Date().toISOString(),
-                    type: 'connection',
-                    message: 'Connected to Yellow Network ClearNode',
-                    data: { url: config.yellowWsUrl }
-                });
-                resolve();
-            };
-
-            this.ws.onmessage = (event) => {
-                this.handleMessage(event.data.toString());
-            };
-
-            this.ws.onerror = (error) => {
-                console.error('[Yellow] WebSocket error:', error);
-                reject(error);
-            };
-
-            this.ws.onclose = () => {
-                console.log('[Yellow] WebSocket closed');
-                this.ws = null;
-                this.connectionPromise = null;
-            };
-
-            setTimeout(() => {
-                if (this.ws?.readyState !== WebSocket.OPEN) {
-                    reject(new Error('Connection timeout'));
-                }
-            }, 10000);
-        });
-
-        return this.connectionPromise;
-    }
-
-    // Create a payment session between two agents using Nitrolite SDK
+export class ChannelService {
+    // Open a channel record (called after the deposit has been verified on-chain)
     static async createSession(
         userAddress: string,
         partnerAddress: string,
         userBalance: string,
         partnerBalance: string
     ): Promise<{ sessionId: string; channelId: string }> {
-
-        // Generate channel nonce using SDK
-        const nonce = generateChannelNonce();
         const channelId = generateId();
         const sessionId = generateId();
 
         // Store session
-        const session: YellowSession = {
+        const session: ChannelSession = {
             sessionId,
             channelId,
             userAddress,
             partnerAddress,
-            status: 'session_created',
-            nonce,
+            status: 'open',
         };
         sessions.set(sessionId, session);
 
@@ -138,7 +59,7 @@ export class YellowService {
         return { sessionId, channelId };
     }
 
-    // Submit state update (payment) - instant, off-chain, 0 gas
+    // Record a payment: an off-chain state update, no gas
     static async sendPayment(
         channelId: string,
         from: string,
@@ -181,7 +102,7 @@ export class YellowService {
         };
         transactions.push(tx);
 
-        console.log(`[Yellow] Payment: ${amount} ${from.slice(0, 10)}... -> ${to.slice(0, 10)}... (nonce: ${channel.nonce})`);
+        console.log(`[Channel] Payment: ${amount} ${from.slice(0, 10)}... -> ${to.slice(0, 10)}... (nonce: ${channel.nonce})`);
 
         return { transaction: tx, channel };
     }
@@ -229,55 +150,13 @@ export class YellowService {
             if (s.channelId === channelId) sessions.delete(key);
         }
 
-        yellowLedger.push({
-            timestamp: new Date().toISOString(),
-            type: 'settlement',
-            message: 'Channel closed with payer-signed final state',
-            data: {
-                channelId,
-                nonce: channel.nonce,
-                finalBalances: {
-                    [channel.agentA]: channel.balanceA,
-                    [channel.agentB]: channel.balanceB,
-                },
-            },
-        });
-
         console.log(`[Channel] Closed ${channelId.slice(0, 10)}... with payer signature (nonce ${channel.nonce})`);
         return channel;
     }
 
-    // Handle incoming messages from ClearNode
-    private static handleMessage(data: string) {
-        try {
-            const response = parseAnyRPCResponse(data);
-            console.log('[Yellow] RPC:', JSON.stringify(response).slice(0, 100));
-
-            yellowLedger.push({
-                timestamp: new Date().toISOString(),
-                type: 'rpc_response',
-                message: 'Received RPC response from ClearNode',
-                data: response
-            });
-        } catch {
-            console.log('[Yellow] Message received');
-            yellowLedger.push({
-                timestamp: new Date().toISOString(),
-                type: 'rpc_response',
-                message: 'Received raw message from ClearNode',
-                data: { raw: data.toString() }
-            });
-        }
-    }
-
-    // Get the proof ledger
-    static getLedger(): YellowLedgerEntry[] {
-        return yellowLedger;
-    }
-
     // Get all sessions for a specific user address
-    static async getUserSessions(userAddress: string): Promise<YellowSession[]> {
-        const userSessions: YellowSession[] = [];
+    static async getUserSessions(userAddress: string): Promise<ChannelSession[]> {
+        const userSessions: ChannelSession[] = [];
 
         for (const [_, session] of sessions) {
             if (session.userAddress.toLowerCase() === userAddress.toLowerCase() ||
@@ -333,7 +212,7 @@ export class YellowService {
         const totalTxs = transactions.length;
         const uniqueChannels = new Set(transactions.map((t) => t.channelId)).size;
 
-        // Yellow: 0 gas for off-chain | On-chain: ~$5/tx
+        // ASSUMED costs, not measured: ~$5 per on-chain tx vs ~$0.10 per channel
         const onChainCostPerTx = 5;
         const yellowCostPerChannel = 0.10;
 
@@ -352,11 +231,5 @@ export class YellowService {
         };
     }
 
-    // Disconnect
-    static disconnect() {
-        if (this.ws) {
-            this.ws.close();
-            this.ws = null;
-        }
-    }
+
 }

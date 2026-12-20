@@ -1,5 +1,5 @@
 import { Router, Request, Response } from 'express';
-import { YellowService } from '../services/YellowService';
+import { ChannelService } from '../services/ChannelService';
 import { ApiResponse, SavingsMetrics, Transaction } from '../types';
 
 const router = Router();
@@ -7,7 +7,7 @@ const router = Router();
 // Get gas savings metrics
 router.get('/savings', async (_req: Request, res: Response) => {
     try {
-        const metrics = await YellowService.getSavingsMetrics();
+        const metrics = await ChannelService.getSavingsMetrics();
 
         res.json({
             success: true,
@@ -28,7 +28,7 @@ router.get('/transactions', async (req: Request, res: Response) => {
         const limit = parseInt(req.query.limit as string) || 50;
         const offset = parseInt(req.query.offset as string) || 0;
 
-        const transactions = await YellowService.getTransactions(undefined, limit, offset);
+        const transactions = await ChannelService.getTransactions(undefined, limit, offset);
 
         res.json({
             success: true,

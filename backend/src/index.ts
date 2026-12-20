@@ -49,7 +49,7 @@ app.use('/api/orchestrator', orchestratorRouter);
 app.use('/api/wallet', walletRouter);
 app.use('/api/files', filesRouter);
 
-import { YellowService } from './services/YellowService';
+import { ChannelService } from './services/ChannelService';
 
 // Start server with async initialization
 async function startServer() {

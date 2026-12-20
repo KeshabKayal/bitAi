@@ -1,6 +1,6 @@
 import { ethers } from 'ethers';
 import { config } from '../config';
-import { YellowService } from './YellowService';
+import { ChannelService } from './ChannelService';
 
 // In-memory wallet tracking
 interface WalletInfo {
@@ -113,13 +113,13 @@ export class WalletService {
         return deposit;
     }
 
-    // Get all Yellow channels for a user
+    // Get all payment channels for a user
     static async getUserChannels(userAddress: string) {
-        const sessions = await YellowService.getUserSessions(userAddress);
+        const sessions = await ChannelService.getUserSessions(userAddress);
 
         const channelsWithBalance = await Promise.all(
             sessions.map(async (session) => {
-                const channel = await YellowService.getChannel(session.channelId);
+                const channel = await ChannelService.getChannel(session.channelId);
 
                 // Skip sessions where channel no longer exists (e.g., after server restart)
                 if (!channel) {
@@ -188,7 +188,7 @@ export class WalletService {
 
         await this.trackDeposit(userAddress, weiAmount, txHash, 'ETH');
 
-        const { sessionId, channelId } = await YellowService.createSession(
+        const { sessionId, channelId } = await ChannelService.createSession(
             userAddress,
             config.platformWallet,
             weiAmount,
