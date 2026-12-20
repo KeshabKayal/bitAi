@@ -5,14 +5,15 @@ Run with: python agent_server.py
 
 import os
 from flask import Flask, request, jsonify
-from flask_cors import CORS
 from dotenv import load_dotenv
 
 # Load environment variables
 load_dotenv()
 
 app = Flask(__name__)
-CORS(app)
+# Only the Node backend calls this server (server-to-server), so no CORS.
+# Cap request bodies (base64 PDFs are the largest input).
+app.config['MAX_CONTENT_LENGTH'] = 15 * 1024 * 1024
 
 # Import agents
 from summarizer import SummarizerAgent
@@ -50,7 +51,7 @@ def execute():
     }
     """
     try:
-        data = request.json
+        data = request.get_json(silent=True) or {}
         service_type = data.get('service_type')
         input_data = data.get('input', {})
         
@@ -114,6 +115,7 @@ def execute():
 
 if __name__ == '__main__':
     port = int(os.getenv('AGENT_SERVER_PORT', 5001))
-    print(f"[AgentServer] Starting on port {port}...")
-    print(f"[AgentServer] Available agents: summarizer, translator, pdf_loader, scraper")
-    app.run(host='0.0.0.0', port=port, debug=True)
+    # Local development only. In production run: gunicorn -c gunicorn.conf.py agent_server:app
+    host = os.getenv('AGENT_SERVER_HOST', '127.0.0.1')
+    print(f"[AgentServer] Starting dev server on {host}:{port}...")
+    app.run(host=host, port=port, debug=os.getenv('FLASK_DEBUG') == '1')

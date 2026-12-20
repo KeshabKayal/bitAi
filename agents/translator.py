@@ -6,9 +6,17 @@ load_dotenv()
 
 class Translator:
     def __init__(self):
-        # Using Gemini 1.5 Flash for fast, low-cost translation
-        self.llm = ChatGoogleGenerativeAI(model="gemini-2.5-flash", temperature=0)
+        self._llm = None  # created on first use so the server can start without a key
         self.price = 0.05  # Standard marketplace price
+
+    @property
+    def llm(self):
+        if self._llm is None:
+            self._llm = ChatGoogleGenerativeAI(
+                model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
+                temperature=0,
+            )
+        return self._llm
 
     def execute(self, text):
         """

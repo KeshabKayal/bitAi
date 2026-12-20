@@ -1,9 +1,9 @@
 # Python Agent Dependencies
 # Install with: pip install -r requirements.txt
 
-# Web server
+# Web server (gunicorn in production)
 flask>=2.0.0
-flask-cors>=3.0.0
+gunicorn>=22.0.0
 
 # Environment variables
 python-dotenv>=1.0.0
@@ -13,9 +13,11 @@ langchain>=0.1.0
 langchain-google-genai>=1.0.0
 langchain-community>=0.0.20
 
-# Web scraping
-requests>=2.28.0
+# Web scraping (SSRF-guarded fetch in safe_fetch.py)
+urllib3>=2.0.0
+certifi>=2023.0.0
 beautifulsoup4>=4.12.0
+requests>=2.28.0
 
 # PDF processing
 pypdf>=3.0.0

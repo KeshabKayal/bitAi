@@ -1,7 +1,17 @@
+import os
 from langchain_google_genai import ChatGoogleGenerativeAI
 class SummarizerAgent:
     def __init__(self):
-        self.llm = ChatGoogleGenerativeAI(model="gemini-2.5-flash")
+        self._llm = None  # created on first use so the server can start without a key
+
+    @property
+    def llm(self):
+        if self._llm is None:
+            self._llm = ChatGoogleGenerativeAI(
+                model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
+                temperature=0,
+            )
+        return self._llm
 
     def execute(self, text_input):
         # Taking context from the Orchestrator's current data

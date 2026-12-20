@@ -3,8 +3,9 @@ Web Scraper Agent - Extracts clean text content from URLs
 Follows the AgentSwarm pattern for marketplace integration
 """
 
-import requests
 from bs4 import BeautifulSoup
+
+from safe_fetch import FetchError, safe_get
 from typing import Dict, Any
 
 
@@ -18,9 +19,8 @@ class ScraperAgent:
         """Initialize the scraper agent with pricing."""
         self.price = 0.02  # $0.02 per scrape - competitive marketplace price
         
-        # Configuration
-        self.timeout = 30  # seconds
-        self.max_content_length = 50000  # characters
+        # Max characters of extracted text returned to the next step
+        self.max_content_length = 50000
         
     def execute(self, input_data: Dict[str, Any]) -> Dict[str, Any]:
         """
@@ -57,18 +57,14 @@ class ScraperAgent:
             }
         
         try:
-            # Fetch the webpage
-            headers = {
-                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
-            }
-            response = requests.get(url, headers=headers, timeout=self.timeout)
-            response.raise_for_status()  # Raise exception for 4xx/5xx status codes
-            
-            # Parse HTML
-            soup = BeautifulSoup(response.content, 'lxml')
-            
+            # Fetch through the SSRF guard (public hosts only, size/time limits)
+            body, _content_type, final_url = safe_get(url)
+
+            # Parse HTML (stdlib parser, no native dependency)
+            soup = BeautifulSoup(body, 'html.parser')
+
             # Extract title
-            title = soup.title.string if soup.title else "No title found"
+            title = soup.title.string if soup.title and soup.title.string else "No title found"
             
             # Remove unwanted elements
             for element in soup(['script', 'style', 'nav', 'footer', 'header', 'aside']):
@@ -96,7 +92,7 @@ class ScraperAgent:
             
             return {
                 "output": {
-                    "url": url,
+                    "url": final_url,
                     "title": title.strip(),
                     "content": text_content,
                     "word_count": word_count,
@@ -105,36 +101,16 @@ class ScraperAgent:
                 "cost": self.price
             }
             
-        except requests.exceptions.Timeout:
+        except FetchError as e:
             return {
                 "output": {
-                    "error": f"Request timeout after {self.timeout} seconds",
+                    "error": str(e),
                     "url": url,
                     "content": None
                 },
                 "cost": 0
             }
-            
-        except requests.exceptions.HTTPError as e:
-            return {
-                "output": {
-                    "error": f"HTTP error: {e.response.status_code}",
-                    "url": url,
-                    "content": None
-                },
-                "cost": 0
-            }
-            
-        except requests.exceptions.RequestException as e:
-            return {
-                "output": {
-                    "error": f"Network error: {str(e)}",
-                    "url": url,
-                    "content": None
-                },
-                "cost": 0
-            }
-            
+
         except Exception as e:
             return {
                 "output": {
