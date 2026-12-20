@@ -7,10 +7,25 @@ const router = Router();
 
 // Use memory storage to get file buffer, then save to DB
 const storage = multer.memoryStorage();
-const upload = multer({ storage: storage });
+const upload = multer({
+    storage,
+    limits: { fileSize: 10 * 1024 * 1024, files: 1 }, // 10 MB, one file
+    fileFilter: (_req, file, cb) => {
+        if (file.mimetype === 'application/pdf') cb(null, true);
+        else cb(new Error('Only PDF files are accepted'));
+    },
+});
 
 // POST /api/files/upload
-router.post('/upload', upload.single('file'), async (req: Request, res: Response) => {
+router.post('/upload', (req: Request, res: Response, next) => {
+    upload.single('file')(req, res, (err: unknown) => {
+        if (err) {
+            const message = err instanceof Error ? err.message : 'Upload failed';
+            return res.status(400).json({ success: false, error: message });
+        }
+        next();
+    });
+}, async (req: Request, res: Response) => {
     try {
         if (!req.file) {
             return res.status(400).json({ success: false, error: 'No file uploaded' });

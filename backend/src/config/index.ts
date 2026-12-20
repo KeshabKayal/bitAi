@@ -7,6 +7,12 @@ export const config = {
     port: parseInt(process.env.PORT || '5000', 10),
     nodeEnv: process.env.NODE_ENV || 'development',
 
+    // Comma-separated browser origins allowed by CORS (your Vercel URL in production)
+    corsOrigins: (process.env.CORS_ORIGINS || 'http://localhost:5173')
+        .split(',')
+        .map((o) => o.trim())
+        .filter(Boolean),
+
     // Yellow Network (ClearNode)
     yellowWsUrl: process.env.YELLOW_WS_URL || 'wss://clearnet-sandbox.yellow.com/ws',
 
