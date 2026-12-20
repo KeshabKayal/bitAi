@@ -17,20 +17,19 @@ export function GasSavings() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    const loadSavings = async () => {
+      try {
+        const response = await api.getSavings();
+        setSavings(response.data.data);
+        setLoading(false);
+      } catch (error) {
+        console.error('Failed to load savings:', error);
+      }
+    };
     loadSavings();
     const interval = setInterval(loadSavings, 3000);
     return () => clearInterval(interval);
   }, []);
-
-  const loadSavings = async () => {
-    try {
-      const response = await api.getSavings();
-      setSavings(response.data.data);
-      setLoading(false);
-    } catch (error) {
-      console.error('Failed to load savings:', error);
-    }
-  };
 
   if (loading || !savings) {
     return (

@@ -9,19 +9,18 @@ export function TransactionFeed() {
   const [transactions, setTransactions] = useState<Transaction[]>([]);
 
   useEffect(() => {
+    const loadTransactions = async () => {
+      try {
+        const response = await api.getTransactions(10);
+        setTransactions(response.data.data);
+      } catch (error) {
+        console.error('Failed to load transactions:', error);
+      }
+    };
     loadTransactions();
     const interval = setInterval(loadTransactions, 2000);
     return () => clearInterval(interval);
   }, []);
-
-  const loadTransactions = async () => {
-    try {
-      const response = await api.getTransactions(10);
-      setTransactions(response.data.data);
-    } catch (error) {
-      console.error('Failed to load transactions:', error);
-    }
-  };
 
   const containerVariants = {
     hidden: { opacity: 0 },
