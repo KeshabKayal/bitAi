@@ -9,7 +9,6 @@ import type { PaymentChannel, Transaction } from '../types';
 interface Props {
     channelId: string;
     onSettle?: () => void;
-    onSettleOnChain?: () => void;
     showTransactions?: boolean;
 }
 
@@ -23,7 +22,6 @@ interface ChannelState {
 export function PaymentChannelCard({
     channelId,
     onSettle,
-    onSettleOnChain,
     showTransactions = true
 }: Props) {
     const [state, setState] = useState<ChannelState>({
@@ -87,16 +85,6 @@ export function PaymentChannelCard({
         }
     };
 
-    const handleSettleOnChain = async () => {
-        if (!onSettleOnChain) return;
-        setSettling(true);
-        try {
-            await onSettleOnChain();
-            await fetchChannel();
-        } finally {
-            setSettling(false);
-        }
-    };
 
     const getStatusBadge = (status: string) => {
         switch (status) {
@@ -254,36 +242,24 @@ export function PaymentChannelCard({
                                 ) : (
                                     <Clock className="w-4 h-4 mr-2" />
                                 )}
-                                Settle Channel
-                            </Button>
-                        )}
-                        {onSettleOnChain && (
-                            <Button
-                                className="flex-1 bg-gradient-to-r from-yellow-500 to-orange-500 hover:from-yellow-600 hover:to-orange-600 text-black font-semibold"
-                                onClick={handleSettleOnChain}
-                                disabled={settling}
-                            >
-                                {settling ? (
-                                    <Loader2 className="w-4 h-4 animate-spin mr-2" />
-                                ) : (
-                                    <ArrowUpRight className="w-4 h-4 mr-2" />
-                                )}
-                                Settle On-Chain
+                                Sign &amp; Close Channel
                             </Button>
                         )}
                     </div>
                 )}
 
                 {/* Settled State */}
-                {channel?.status === 'settled' && channel.settleTxHash && (
+                {channel?.status === 'settled' && (
                     <div className="bg-blue-500/10 border border-blue-500/20 rounded-lg p-3">
                         <div className="flex items-center gap-2 text-blue-400 text-sm">
                             <CheckCircle className="w-4 h-4" />
-                            <span>Channel Settled</span>
+                            <span>Channel closed (payer-signed final state)</span>
                         </div>
-                        <div className="text-xs text-gray-400 font-mono mt-1">
-                            TX: {channel.settleTxHash.slice(0, 20)}...
-                        </div>
+                        {channel.settleTxHash && (
+                            <div className="text-xs text-gray-400 font-mono mt-1">
+                                TX: {channel.settleTxHash.slice(0, 20)}...
+                            </div>
+                        )}
                     </div>
                 )}
             </CardContent>

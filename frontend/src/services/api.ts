@@ -17,14 +17,12 @@ import type {
   GetPricingResponse,
   ServiceType,
   // Payments
-  OpenChannelRequest,
-  OpenChannelResponse,
   GetChannelResponse,
-  TransferRequest,
-  TransferResponse,
   SettleChannelRequest,
   Transaction,
   SettleChannelResponse,
+  ConfirmSettlementRequest,
+  ConfirmSettlementResponse,
   // Analytics
   GetSavingsResponse,
   GetTransactionsResponse,
@@ -37,9 +35,6 @@ import type {
   WalletChannelsResponse,
   FundChannelRequest,
   FundChannelResponse,
-  WalletSettleRequest,
-  WalletSettleResponse,
-  OnChainSettleResponse,
   WalletDepositsResponse,
   WalletInfoResponse,
   SpendingSummary,
@@ -140,13 +135,6 @@ export const api = {
   // ============================================
 
   /**
-   * Open a payment channel between two agents
-   * POST /api/payments/channel/open
-   */
-  openChannel: (data: OpenChannelRequest): Promise<AxiosResponse<OpenChannelResponse>> =>
-    axios.post(`${API_BASE}/api/payments/channel/open`, data),
-
-  /**
    * Get channel state
    * GET /api/payments/channel/:channelId
    */
@@ -154,25 +142,18 @@ export const api = {
     axios.get(`${API_BASE}/api/payments/channel/${channelId}`),
 
   /**
-   * Send an instant payment through the channel (0 gas, off-chain)
-   * POST /api/payments/transfer
-   */
-  transfer: (data: TransferRequest): Promise<AxiosResponse<TransferResponse>> =>
-    axios.post(`${API_BASE}/api/payments/transfer`, data),
-
-  /**
-   * Settle the channel via Yellow ClearNode (off-chain batch)
+   * Get the final-state message the payer must sign to close a channel
    * POST /api/payments/settle
    */
   settleChannel: (data: SettleChannelRequest): Promise<AxiosResponse<SettleChannelResponse>> =>
     axios.post(`${API_BASE}/api/payments/settle`, data),
 
   /**
-   * Settle directly on Base Sepolia (real on-chain transaction)
-   * POST /api/payments/settle/onchain
+   * Close a channel with the payer's wallet signature over the final state
+   * POST /api/payments/settle/confirm
    */
-  settleChannelOnChain: (data: SettleChannelRequest): Promise<AxiosResponse<OnChainSettleResponse>> =>
-    axios.post(`${API_BASE}/api/payments/settle/onchain`, data),
+  confirmSettlement: (data: ConfirmSettlementRequest): Promise<AxiosResponse<ConfirmSettlementResponse>> =>
+    axios.post(`${API_BASE}/api/payments/settle/confirm`, data),
 
   /**
    * Get transactions for a specific channel
@@ -250,51 +231,6 @@ export const api = {
     data: FundChannelRequest
   ): Promise<AxiosResponse<FundChannelResponse>> =>
     axios.post(`${API_BASE}/api/wallet/${address}/fund-channel`, data),
-
-  /**
-   * Settle a channel using client wallet signature
-   * POST /api/wallet/:address/settle
-   */
-  settleWalletChannel: (
-    address: string,
-    data: WalletSettleRequest
-  ): Promise<AxiosResponse<WalletSettleResponse>> =>
-    axios.post(`${API_BASE}/api/wallet/${address}/settle`, data),
-
-  /**
-   * On-chain settlement using client wallet
-   * POST /api/wallet/:address/settle/onchain
-   */
-  settleWalletOnchain: (
-    address: string,
-    data: WalletSettleRequest
-  ): Promise<AxiosResponse<OnChainSettleResponse>> =>
-    axios.post(`${API_BASE}/api/wallet/${address}/settle/onchain`, data),
-
-  /**
-   * Get settlement data for client-side signing
-   * GET /api/wallet/:address/settle-data
-   */
-  getSettlementData: (
-    address: string,
-    channelId: string
-  ): Promise<AxiosResponse<{ success: boolean; data: unknown }>> =>
-    axios.get(`${API_BASE}/api/wallet/${address}/settle-data`, { params: { channel_id: channelId } }),
-
-  /**
-   * Callback after client-side settlement
-   * POST /api/wallet/:address/settle-callback
-   */
-  settleCallback: (
-    address: string,
-    channelId: string,
-    txHash: string,
-    openTxHash: string,
-    settleTxHash?: string,
-    createdAt?: string,
-    updatedAt?: string,
-  ): Promise<AxiosResponse<{ success: boolean }>> =>
-    axios.post(`${API_BASE}/api/wallet/${address}/settle-callback`, { channel_id: channelId, tx_hash: txHash, open_tx_hash: openTxHash, settle_tx_hash: settleTxHash, created_at: createdAt, updated_at: updatedAt }),
 
   /**
    * Get deposit history for a wallet

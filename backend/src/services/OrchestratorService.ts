@@ -126,8 +126,7 @@ export class OrchestratorService {
                                 payerWallet,
                                 selectedAgent.wallet,
                                 initialBalance,
-                                '0',
-                                process.env.PRIVATE_KEY
+                                '0'
                             );
                             activeChannelId = session.channelId;
                             channelsCreated.add(activeChannelId);
@@ -150,7 +149,6 @@ export class OrchestratorService {
                             payerWallet,
                             toAddress,
                             execution.cost,
-                            undefined,
                             selectedAgent.wallet // Log actual recipient for tracking
                         );
                         paymentTxId = payment.transaction.id;

@@ -10,9 +10,6 @@ export const config = {
     // Yellow Network (ClearNode)
     yellowWsUrl: process.env.YELLOW_WS_URL || 'wss://clearnet-sandbox.yellow.com/ws',
 
-    // Wallet (for server-side signing)
-    privateKey: process.env.PRIVATE_KEY || '',
-
     // Base Sepolia Testnet (for on-chain settlement)
     baseSepolia: {
         rpcUrl: process.env.BASE_SEPOLIA_RPC || 'https://sepolia.base.org',

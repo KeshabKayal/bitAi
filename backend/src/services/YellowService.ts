@@ -45,18 +45,6 @@ export class YellowService {
     private static ws: WebSocket | null = null;
     private static connectionPromise: Promise<void> | null = null;
 
-    // Create a message signer compatible with Nitrolite SDK
-    static createMessageSigner(privateKey: string) {
-        const wallet = new ethers.Wallet(privateKey);
-        return async (payload: unknown): Promise<string> => {
-            // Handle BigInt serialization for Yellow SDK
-            const message = typeof payload === 'string' ? payload : JSON.stringify(payload, (_, v) =>
-                typeof v === 'bigint' ? v.toString() : v
-            );
-            return await wallet.signMessage(message);
-        };
-    }
-
     // Connect to Yellow ClearNode
     static async connect(): Promise<void> {
         if (this.ws && this.ws.readyState === WebSocket.OPEN) {
@@ -113,47 +101,13 @@ export class YellowService {
         userAddress: string,
         partnerAddress: string,
         userBalance: string,
-        partnerBalance: string,
-        signerPrivateKey?: string
+        partnerBalance: string
     ): Promise<{ sessionId: string; channelId: string }> {
-        await this.connect();
 
         // Generate channel nonce using SDK
         const nonce = generateChannelNonce();
         const channelId = generateId();
         const sessionId = generateId();
-
-        // Define app session per ERC-7824 spec
-        const appDefinition = {
-            protocol: 'agentswarm-payments',
-            participants: [userAddress, partnerAddress] as [string, string],
-            weights: [100, 100] as [number, number],
-            quorum: 100,
-            challenge: 86400,
-            nonce,
-        };
-
-        // Initial allocations (balances in wei - 18 decimals)
-        const allocations = [
-            { participant: userAddress, asset: 'eth', amount: userBalance },
-            { participant: partnerAddress, asset: 'eth', amount: partnerBalance },
-        ];
-
-        // Create and send session message using Nitrolite SDK
-        if (signerPrivateKey && this.ws && this.ws.readyState === WebSocket.OPEN) {
-            try {
-                const signer = this.createMessageSigner(signerPrivateKey);
-                // Cast to SDK's expected type (SDK has strict hex address requirements)
-                const sessionMessage = await createAppSessionMessage(
-                    signer as Parameters<typeof createAppSessionMessage>[0],
-                    [{ definition: appDefinition, allocations }] as unknown as Parameters<typeof createAppSessionMessage>[1]
-                );
-                this.ws.send(sessionMessage);
-                console.log(`[Yellow] Session created via SDK: ${sessionId}`);
-            } catch (error) {
-                console.error('[Yellow] SDK session creation error:', error);
-            }
-        }
 
         // Store session
         const session: YellowSession = {
@@ -189,8 +143,7 @@ export class YellowService {
         channelId: string,
         from: string,
         to: string,
-        amount: string,
-        _signerPrivateKey?: string
+        amount: string
     ): Promise<{ transaction: Transaction; channel: PaymentChannel }> {
         const channel = channels.get(channelId);
         if (!channel) throw new Error('Channel not found');
@@ -233,138 +186,65 @@ export class YellowService {
         return { transaction: tx, channel };
     }
 
-    // Close/settle session - REAL on-chain settlement via Yellow ClearNode
-    static async settle(
-        channelId: string,
-        signerPrivateKey?: string
-    ): Promise<PaymentChannel & { settlementResult?: unknown }> {
+    // Canonical final-state message the payer signs (personal_sign) to close a channel.
+    static async getCloseMessage(channelId: string): Promise<{ message: string; payer: string; channel: PaymentChannel }> {
         const channel = channels.get(channelId);
         if (!channel) throw new Error('Channel not found');
         if (channel.status === 'settled') throw new Error('Channel already settled');
 
-        await this.connect();
+        const message = [
+            'Rogue Capital: close payment channel',
+            `Channel: ${channel.channelId}`,
+            `Payer: ${channel.agentA}`,
+            `Payee: ${channel.agentB}`,
+            `Payer balance (wei): ${channel.balanceA}`,
+            `Payee balance (wei): ${channel.balanceB}`,
+            `State nonce: ${channel.nonce}`,
+            `Chain ID: ${config.baseSepolia.chainId}`,
+        ].join('\n');
 
-        // Find the session associated with this channel
-        let session: YellowSession | undefined;
-        for (const [_, s] of sessions) {
-            if (s.channelId === channelId) {
-                session = s;
-                break;
-            }
+        return { message, payer: channel.agentA, channel };
+    }
+
+    // Close a channel using the payer's wallet signature over the final state.
+    // The server never signs on the user's behalf.
+    static async closeWithSignature(channelId: string, signature: string): Promise<PaymentChannel> {
+        const { message, payer, channel } = await this.getCloseMessage(channelId);
+
+        let recovered: string;
+        try {
+            recovered = ethers.verifyMessage(message, signature);
+        } catch {
+            throw new Error('Invalid signature');
+        }
+        if (recovered.toLowerCase() !== payer.toLowerCase()) {
+            throw new Error('Signature does not match the channel payer');
         }
 
-        if (!session) {
-            throw new Error('Session not found for channel');
-        }
-
-        // Create final allocations based on current channel balances
-        const allocations = [
-            {
-                participant: channel.agentA,
-                asset: 'eth',
-                amount: channel.balanceA.toString(),
-            },
-            {
-                participant: channel.agentB,
-                asset: 'eth',
-                amount: channel.balanceB.toString(),
-            },
-        ];
-
-        // Create close request per ERC-7824 spec
-        const closeRequest = {
-            app_session_id: session.sessionId,
-            allocations: allocations,
-        };
-
-        let settlementResult: unknown = null;
-
-        // If we have a signer, create and send the real close message
-        if (signerPrivateKey && this.ws && this.ws.readyState === WebSocket.OPEN) {
-            try {
-                // Dynamic import to handle the actual SDK function
-                const { createCloseAppSessionMessage } = await import('@erc7824/nitrolite');
-
-                const signer = this.createMessageSigner(signerPrivateKey);
-
-                // Create the signed close message
-                const signedMessage = await createCloseAppSessionMessage(
-                    signer as Parameters<typeof createCloseAppSessionMessage>[0],
-                    [closeRequest] as unknown as Parameters<typeof createCloseAppSessionMessage>[1]
-                );
-
-                // Send to ClearNode and wait for response
-                settlementResult = await new Promise((resolve, reject) => {
-                    const timeout = setTimeout(() => {
-                        reject(new Error('Settlement timeout - ClearNode did not respond'));
-                    }, 30000);
-
-                    const handleResponse = (data: WebSocket.Data) => {
-                        try {
-                            const message = JSON.parse(data.toString());
-
-                            // Check for close session response
-                            if (message.res && (message.res[1] === 'close_app_session' || message.res[1] === 'app_session_closed')) {
-                                clearTimeout(timeout);
-                                this.ws?.off('message', handleResponse);
-                                resolve({
-                                    success: true,
-                                    app_session_id: message.res[2]?.[0]?.app_session_id || session!.sessionId,
-                                    status: message.res[2]?.[0]?.status || 'closed',
-                                    finalAllocations: allocations,
-                                });
-                            }
-
-                            // Check for error
-                            if (message.err) {
-                                clearTimeout(timeout);
-                                this.ws?.off('message', handleResponse);
-                                reject(new Error(`Settlement error: ${message.err[1]} - ${message.err[2]}`));
-                            }
-                        } catch (error) {
-                            console.error('[Yellow] Error parsing settlement response:', error);
-                        }
-                    };
-
-                    this.ws!.on('message', handleResponse);
-                    this.ws!.send(signedMessage);
-
-                    console.log(`[Yellow] Settlement request sent for channel: ${channelId}`);
-                });
-
-                console.log('[Yellow] Settlement confirmed by ClearNode:', settlementResult);
-            } catch (error) {
-                console.error('[Yellow] Real settlement failed, using fallback:', error);
-                // Fallback to local settlement tracking
-                settlementResult = {
-                    success: true,
-                    fallback: true,
-                    message: 'Settlement tracked locally - ClearNode confirmation pending',
-                };
-            }
-        } else {
-            // No signer provided - simulate settlement for demo
-            console.log('[Yellow] No signer provided - simulating settlement');
-            settlementResult = {
-                success: true,
-                simulated: true,
-                finalAllocations: allocations,
-            };
-        }
-
-        // Update channel status
         channel.status = 'settled';
-        channel.settleTxHash = `yellow-settle-${session.sessionId}-${Date.now()}`;
         channel.updatedAt = new Date();
         channels.set(channelId, channel);
 
-        // Remove session
-        sessions.delete(session.sessionId);
+        for (const [key, s] of sessions) {
+            if (s.channelId === channelId) sessions.delete(key);
+        }
 
-        console.log(`[Yellow] Channel settled: ${channelId}`);
-        console.log(`[Yellow] Final allocations: ${channel.agentA.slice(0, 10)}... = $${channel.balanceA / 1000000}, ${channel.agentB.slice(0, 10)}... = $${channel.balanceB / 1000000}`);
+        yellowLedger.push({
+            timestamp: new Date().toISOString(),
+            type: 'settlement',
+            message: 'Channel closed with payer-signed final state',
+            data: {
+                channelId,
+                nonce: channel.nonce,
+                finalBalances: {
+                    [channel.agentA]: channel.balanceA,
+                    [channel.agentB]: channel.balanceB,
+                },
+            },
+        });
 
-        return { ...channel, settlementResult };
+        console.log(`[Channel] Closed ${channelId.slice(0, 10)}... with payer signature (nonce ${channel.nonce})`);
+        return channel;
     }
 
     // Handle incoming messages from ClearNode
@@ -470,238 +350,6 @@ export class YellowService {
             savingsPercent: Math.round(savingsPercent * 100) / 100,
             lastUpdated: new Date(),
         };
-    }
-
-    // Settle directly on Base Sepolia (on-chain transaction)
-    static async settleOnChain(
-        channelId: string,
-        privateKey?: string
-    ): Promise<{
-        success: boolean;
-        txHash?: string;
-        blockNumber?: number;
-        gasUsed?: string;
-        explorerUrl?: string;
-        error?: string;
-    }> {
-        const channel = channels.get(channelId);
-        if (!channel) throw new Error('Channel not found');
-
-        const signerKey = (privateKey && privateKey !== 'demo-key') ? privateKey : config.privateKey;
-        if (!signerKey) {
-            throw new Error('Private key required for on-chain settlement');
-        }
-
-        try {
-            // Connect to Base Sepolia
-            const provider = new ethers.JsonRpcProvider(config.baseSepolia.rpcUrl);
-            const wallet = new ethers.Wallet(signerKey, provider);
-
-            console.log(`[Yellow] Settling on Base Sepolia...`);
-            console.log(`[Yellow] Wallet: ${wallet.address}`);
-            console.log(`[Yellow] Chain ID: ${config.baseSepolia.chainId}`);
-
-            // Check wallet balance
-            const balance = await provider.getBalance(wallet.address);
-            console.log(`[Yellow] Wallet balance: ${ethers.formatEther(balance)} ETH`);
-
-            if (balance === 0n) {
-                throw new Error('Wallet has no ETH for gas. Get testnet ETH from faucet.');
-            }
-
-            // Create settlement data
-            const settlementData = {
-                channelId: channel.channelId,
-                agentA: channel.agentA,
-                agentB: channel.agentB,
-                balanceA: channel.balanceA,
-                balanceB: channel.balanceB,
-                nonce: channel.nonce,
-                timestamp: Date.now(),
-            };
-
-            // For demo: Send a simple transaction to record settlement on-chain
-            // In production, this would call Yellow's NitroAdjudicator contract
-            const tx = await wallet.sendTransaction({
-                to: wallet.address, // Self-transfer as settlement proof
-                value: 0,
-                data: ethers.hexlify(ethers.toUtf8Bytes(JSON.stringify({
-                    type: 'YELLOW_SETTLEMENT',
-                    ...settlementData,
-                }))),
-            });
-
-            console.log(`[Yellow] Settlement tx sent: ${tx.hash}`);
-
-            // Wait for confirmation
-            const receipt = await tx.wait();
-
-            if (!receipt) {
-                throw new Error('Transaction failed - no receipt');
-            }
-
-            // Update channel status
-            channel.status = 'settled';
-            channel.settleTxHash = tx.hash;
-            channel.updatedAt = new Date();
-            channels.set(channelId, channel);
-
-            const explorerUrl = `${config.baseSepolia.explorer}/tx/${tx.hash}`;
-
-            console.log(`[Yellow] Settlement confirmed!`);
-
-            // Log to Yellow Ledger
-            yellowLedger.push({
-                timestamp: new Date().toISOString(),
-                type: 'settlement',
-                message: 'Settled on-chain via Base Sepolia',
-                data: {
-                    txHash: tx.hash,
-                    block: receipt.blockNumber,
-                    explorer: explorerUrl
-                }
-            });
-            console.log(`[Yellow] Block: ${receipt.blockNumber}`);
-            console.log(`[Yellow] Gas used: ${receipt.gasUsed.toString()}`);
-            console.log(`[Yellow] Explorer: ${explorerUrl}`);
-
-            return {
-                success: true,
-                txHash: tx.hash,
-                blockNumber: receipt.blockNumber,
-                gasUsed: receipt.gasUsed.toString(),
-                explorerUrl,
-            };
-        } catch (error) {
-            console.error('[Yellow] On-chain settlement failed:', error);
-            return {
-                success: false,
-                error: error instanceof Error ? error.message : 'Settlement failed',
-            };
-        }
-    }
-
-    // Get settlement data for client-side signing
-    static async getSettlementData(channelId: string, userAddress: string) {
-        const channel = channels.get(channelId);
-        if (!channel) throw new Error('Channel not found');
-        if (channel.status === 'settled') throw new Error('Channel already settled');
-
-        // Determine user's role and balances
-        const isAgentA = channel.agentA.toLowerCase() === userAddress.toLowerCase();
-        const userBalance = isAgentA ? channel.balanceA : channel.balanceB;
-        const partnerBalance = isAgentA ? channel.balanceB : channel.balanceA;
-        const partnerAddress = isAgentA ? channel.agentB : channel.agentA;
-
-        // On settlement, user's remaining balance goes back to their wallet
-        // Convert internal units to wei for on-chain transfer
-        const userBalanceWei = BigInt(userBalance);
-        const userBalanceHex = '0x' + (userBalanceWei > 0n ? userBalanceWei.toString(16) : '0');
-
-        // Store settlement proof in channel for reference
-        const settlementProof = {
-            type: 'YELLOW_SETTLEMENT',
-            channelId: channel.channelId,
-            agentA: channel.agentA,
-            agentB: channel.agentB,
-            balanceA: channel.balanceA,
-            balanceB: channel.balanceB,
-            nonce: channel.nonce,
-            timestamp: Date.now(),
-            // Record that user is withdrawing their remaining balance
-            userWithdrawal: userBalance,
-        };
-
-        return {
-            // Send remaining balance back to user's own wallet
-            to: userAddress,
-            value: userBalanceHex,
-            // NO data field - simple ETH transfer
-            chainId: config.baseSepolia.chainId,
-            channelId: channel.channelId,
-            settlementData: settlementProof,
-            // Summary for display
-            summary: {
-                userAddress,
-                partnerAddress,
-                userBalance,
-                partnerBalance,
-                // User gets their remaining balance back
-                settlementAmount: userBalanceWei.toString(),
-                totalTransactions: channel.nonce,
-            },
-        };
-    }
-
-    // Mark channel as settled (after client reports on-chain tx success)
-    static async markSettled(channelId: string, txHash: string) {
-        const channel = channels.get(channelId);
-        if (!channel) throw new Error('Channel not found');
-
-        // Find session for this channel
-        let sessionKey: string | null = null;
-        let session: YellowSession | null = null;
-        for (const [key, s] of sessions) {
-            if (s.channelId === channelId) {
-                sessionKey = key;
-                session = s;
-                break;
-            }
-        }
-
-        // Try to close the session on Yellow ClearNode (best-effort)
-        if (session && this.ws && this.ws.readyState === WebSocket.OPEN && config.privateKey) {
-            try {
-                const { createCloseAppSessionMessage } = await import('@erc7824/nitrolite');
-                const signer = this.createMessageSigner(config.privateKey);
-                const closeRequest = {
-                    app_session_id: session.sessionId,
-                    allocations: [
-                        { participant: channel.agentA, asset: 'eth', amount: channel.balanceA.toString() },
-                        { participant: channel.agentB, asset: 'eth', amount: channel.balanceB.toString() },
-                    ],
-                };
-                const signedMessage = await createCloseAppSessionMessage(
-                    signer as Parameters<typeof createCloseAppSessionMessage>[0],
-                    [closeRequest] as unknown as Parameters<typeof createCloseAppSessionMessage>[1]
-                );
-                this.ws.send(signedMessage);
-                console.log(`[Yellow] Close session sent to ClearNode for channel: ${channelId}`);
-            } catch (err) {
-                console.warn(`[Yellow] Could not close ClearNode session (non-fatal):`, err);
-            }
-        }
-
-        // Update local state
-        channel.status = 'settled';
-        channel.settleTxHash = txHash;
-        channel.updatedAt = new Date();
-        channels.set(channelId, channel);
-
-        // Remove session
-        if (sessionKey) {
-            sessions.delete(sessionKey);
-        }
-
-        console.log(`[Yellow] Client settled channel on-chain: ${txHash}`);
-        console.log(`[Yellow] Final: ${channel.agentA.slice(0, 10)}... = ${channel.balanceA}, ${channel.agentB.slice(0, 10)}... = ${channel.balanceB}`);
-
-        // Log to Ledger
-        yellowLedger.push({
-            timestamp: new Date().toISOString(),
-            type: 'settlement',
-            message: 'Client-side settlement on Base Sepolia',
-            data: {
-                txHash,
-                channelId,
-                finalBalances: {
-                    [channel.agentA]: channel.balanceA,
-                    [channel.agentB]: channel.balanceB,
-                },
-            }
-        });
-
-        return channel;
     }
 
     // Disconnect

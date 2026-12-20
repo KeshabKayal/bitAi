@@ -93,147 +93,35 @@ export function WalletConnect({ wallet, connectWallet, disconnectWallet, refresh
     };
 
     const handleSettleChannel = async (channelId: string) => {
-        try {
-            const response = await api.settleChannel({ channel_id: channelId });
-            const data = response.data;
-
-            // Check if we need to sign (new flow)
-            // The response could be either a settled response or a signing-required response
-            const responseData = data as unknown as { success: boolean; data: Record<string, unknown> };
-            if (responseData.success && responseData.data && 'requires_signing' in responseData.data && responseData.data.requires_signing === true) {
-                const txData = responseData.data.tx_data as { to: string; value: string; data: string; chainId: number };
-
-                if (!window.ethereum) {
-                    toast.error('MetaMask is required to sign the settlement.');
-                    return;
-                }
-
-                toast('Please sign the settlement transaction in MetaMask.', { icon: '✍️' });
-
-                // Request signature/send transaction via MetaMask
-                // For settlement, we are sending a transaction
-                const params = [
-                    {
-                        from: wallet.address,
-                        to: txData.to,
-                        value: '0x0', // 0 value for now, or txData.value (hex)
-                        data: txData.data,
-                        chainId: '0x' + txData.chainId.toString(16),
-                    },
-                ];
-
-                const txHash = await window.ethereum.request({
-                    method: 'eth_sendTransaction',
-                    params,
-                });
-
-                console.log('Client-side settlement tx sent:', txHash);
-
-                // Notify backend
-                await api.settleCallback(
-                    wallet.address!,
-                    channelId,
-                    txHash,
-                    '', // openTxHash (not needed for this update)
-                    txHash // settleTxHash
-                );
-
-                toast.success(`Settlement transaction sent! Hash: ${txHash.slice(0, 10)}...`);
-            }
-            // Legacy flow (if backend still signed it)
-            else if (responseData.success && !('requires_signing' in responseData.data)) {
-                // legacy success handling
-                toast.success('Channel settled successfully');
-            }
-
-            refreshBalance();
-        } catch (error) {
-            console.error('Settlement failed:', error);
-            toast.error('Settlement failed.');
+        if (!wallet.address || !window.ethereum) {
+            toast.error('Connect MetaMask to close the channel.');
+            return;
         }
-    };
-
-    const handleSettleOnChain = async (channelId: string) => {
-        if (!wallet.address) return;
         try {
-            // Use the REAL on-chain settlement endpoint - sends transaction to Base Sepolia
-            const result = await api.settleChannelOnChain({ channel_id: channelId });
-            const data = result.data;
+            // 1. Backend returns the final channel state as a message
+            const prep = await api.settleChannel({ channel_id: channelId });
+            const { message, payer } = prep.data.data;
 
-            // Handle client-side signing
-            const responseData = data as unknown as { success: boolean; data: Record<string, unknown> };
-            if (responseData.success && responseData.data && 'requires_signing' in responseData.data && responseData.data.requires_signing === true) {
-                const txData = responseData.data.tx_data as { to?: string; value?: string; data?: string; chainId?: number } | undefined;
-
-                if (!txData || !txData.to) {
-                    toast.error('Settlement data is incomplete. Please try again or contact support.');
-                    return;
-                }
-
-                if (!window.ethereum) {
-                    toast.error('MetaMask is required for on-chain settlement.');
-                    return;
-                }
-
-                // Use Base Sepolia as fallback chain ID
-                const chainIdHex = '0x' + (txData.chainId || 84532).toString(16);
-
-                // Simple ETH transfer - NO data field to avoid "External transactions to internal accounts cannot include data" error
-                const params = [
-                    {
-                        from: wallet.address,
-                        to: txData.to,
-                        value: txData.value || '0x0', // Settlement amount in wei
-                        chainId: chainIdHex,
-                    },
-                ];
-
-                const txHash = await window.ethereum.request({
-                    method: 'eth_sendTransaction',
-                    params,
-                });
-
-                console.log('On-chain settlement tx sent:', txHash);
-
-                // Notify backend
-                await api.settleCallback(
-                    wallet.address,
-                    channelId,
-                    txHash as string,
-                    '',
-                    txHash as string
-                );
-
-                toast.success(`On-chain settlement complete!\nTx: ${txHash.slice(0, 10)}...`);
+            if (payer.toLowerCase() !== wallet.address.toLowerCase()) {
+                toast.error('Only the channel payer can close this channel.');
+                return;
             }
-            else if (responseData.success && responseData.data && 'tx_hash' in responseData.data) {
-                const legacyData = responseData.data as { tx_hash: string; explorer_url: string };
-                toast.success(
-                    <span>
-                        On-chain settlement complete!
-                        <br />
-                        <a href={legacyData.explorer_url} target="_blank" rel="noopener noreferrer" className="underline">
-                            View transaction
-                        </a>
-                    </span>
-                );
-            }
-            else {
-                // No settlement data returned - might be mock mode or channel not ready
-                toast('Settlement initiated. Check your wallet page for status updates.', { icon: 'ℹ️' });
-            }
+
+            // 2. The user signs the final state with their own wallet (no gas)
+            toast('Sign the final channel state in MetaMask.', { icon: '✍️' });
+            const signature = await window.ethereum.request({
+                method: 'personal_sign',
+                params: [message, wallet.address],
+            }) as string;
+
+            // 3. Backend verifies the signature before marking the channel settled
+            await api.confirmSettlement({ channel_id: channelId, signature });
+            toast.success('Channel closed with your signed final state');
             refreshBalance();
         } catch (error: unknown) {
-            console.error('On-chain settlement failed:', error);
-            let errorMessage = 'Unknown error';
-            if (error instanceof Error) {
-                errorMessage = error.message;
-            } else if (typeof error === 'object' && error !== null) {
-                // MetaMask errors have code and message properties
-                const errObj = error as { code?: number; message?: string; reason?: string };
-                errorMessage = errObj.message || errObj.reason || JSON.stringify(error);
-            }
-            toast.error(`On-chain settlement failed: ${errorMessage}`);
+            console.error('Settlement failed:', error);
+            const errObj = error as { response?: { data?: { error?: string } }; message?: string };
+            toast.error(`Settlement failed: ${errObj.response?.data?.error || errObj.message || 'unknown error'}`);
         }
     };
 
@@ -430,7 +318,6 @@ export function WalletConnect({ wallet, connectWallet, disconnectWallet, refresh
                                         <PaymentChannelCard
                                             channelId={channel.channelId}
                                             onSettle={() => handleSettleChannel(channel.channelId)}
-                                            onSettleOnChain={() => handleSettleOnChain(channel.channelId)}
                                             showTransactions={true}
                                         />
                                     ) : (

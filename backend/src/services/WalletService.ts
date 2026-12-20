@@ -146,8 +146,7 @@ export class WalletService {
     static async fundChannel(
         userAddress: string,
         amount: string,
-        partnerAddress: string = config.defaultOrchestratorAddress || '0xOrchestrator',
-        privateKey?: string // Client provides their private key for signing
+        partnerAddress: string = config.defaultOrchestratorAddress || '0xOrchestrator'
     ): Promise<{
         sessionId: string;
         channelId: string;
@@ -173,16 +172,12 @@ export class WalletService {
 
             console.log(`[Wallet] Creating Yellow channel: ${userAddress} -> ${partnerAddress}, amount: ${weiAmount} wei`);
 
-            // Use client's private key if provided, otherwise fallback to system key for demo
-            const signerKey = privateKey || config.privateKey;
-
             // Create Yellow session
             const { sessionId, channelId } = await YellowService.createSession(
                 userAddress,
                 partnerAddress,
                 weiAmount,
-                '0', // Partner starts with 0
-                signerKey
+                '0' // Partner starts with 0
             );
 
             console.log(`[Wallet] Channel created: ${channelId}`);

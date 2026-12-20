@@ -18,7 +18,6 @@ export class PaymentService {
         from: string,
         to: string,
         amount: number,
-        privateKey?: string,
         actualRecipient?: string // For logging the actual agent that provided service
     ) {
         // Convert dollar amount to wei-like units (multiply by 1e15 for reasonable precision)
@@ -30,8 +29,7 @@ export class PaymentService {
             channelId,
             from,
             to,
-            amountInUnits,
-            privateKey
+            amountInUnits
         );
 
         // Log transaction - use actualRecipient for tracking which agent was paid
@@ -45,26 +43,6 @@ export class PaymentService {
         });
 
         return result;
-    }
-
-    /**
-     * Open a channel
-     */
-    static async openChannel(
-        agentA: string,
-        agentB: string,
-        balanceA: string,
-        balanceB: string,
-        privateKey?: string
-    ) {
-        return await YellowService.createSession(agentA, agentB, balanceA, balanceB, privateKey);
-    }
-
-    /**
-     * Settle a channel
-     */
-    static async settle(channelId: string, privateKey?: string) {
-        return await YellowService.settle(channelId, privateKey);
     }
 
     /**

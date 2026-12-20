@@ -1,14 +1,4 @@
 import { ethers } from 'ethers';
-import { config } from '../config';
-
-// Create wallet if private key is provided
-export const getWallet = (): ethers.Wallet | null => {
-    if (!config.privateKey) {
-        console.warn('No private key configured');
-        return null;
-    }
-    return new ethers.Wallet(config.privateKey);
-};
 
 // Generate a new wallet for an agent
 export const generateAgentWallet = (): { address: string; privateKey: string } => {
@@ -17,12 +7,6 @@ export const generateAgentWallet = (): { address: string; privateKey: string } =
         address: wallet.address,
         privateKey: wallet.privateKey,
     };
-};
-
-// Sign a message with a wallet
-export const signMessage = async (privateKey: string, message: string): Promise<string> => {
-    const wallet = new ethers.Wallet(privateKey);
-    return await wallet.signMessage(message);
 };
 
 // Verify a signed message

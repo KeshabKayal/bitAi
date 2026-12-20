@@ -207,8 +207,25 @@ export interface SettleChannelRequest {
 export interface SettleChannelResponse {
   success: boolean;
   data: {
-    tx_hash: string;
-    final_state: ChannelState;
+    requires_signing: true;
+    channel_id: string;
+    payer: string;
+    message: string;
+  };
+}
+
+export interface ConfirmSettlementRequest {
+  channel_id: string;
+  signature: string;
+}
+
+export interface ConfirmSettlementResponse {
+  success: boolean;
+  data: {
+    channel_id: string;
+    status: string;
+    nonce: number;
+    final_balances: Record<string, number>;
   };
 }
 
@@ -328,7 +345,6 @@ export interface WalletChannelsResponse {
 export interface FundChannelRequest {
   amount: string;
   partnerAddress?: string;
-  private_key?: string;
 }
 
 export interface FundChannelResponse {
@@ -338,35 +354,6 @@ export interface FundChannelResponse {
     channelId: string;
     balance: number;
     status: string;
-  };
-}
-
-export interface WalletSettleRequest {
-  channel_id: string;
-  private_key: string;
-}
-
-export interface WalletSettleResponse {
-  success: boolean;
-  data: {
-    channel_id: string;
-    status: string;
-    tx_hash: string;
-    final_balances: Record<string, number>;
-    settlement_result?: unknown;
-    message: string;
-  };
-}
-
-export interface OnChainSettleResponse {
-  success: boolean;
-  data: {
-    tx_hash: string;
-    block_number: number;
-    gas_used: string;
-    explorer_url: string;
-    chain: string;
-    message: string;
   };
 }
 
