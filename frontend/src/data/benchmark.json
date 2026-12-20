@@ -1,0 +1,32 @@
+{
+  "network": "Anvil (local)",
+  "chainId": 31337,
+  "contract": "0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512",
+  "date": "2026-12-20T17:14:44.210Z",
+  "n": 100,
+  "totalPaidWei": "2750000000000000",
+  "individualTransfers": {
+    "transactions": 100,
+    "gasUsed": "2100000",
+    "gasPerPayment": "21000",
+    "l2FeeWei": "2167513599699000",
+    "l1FeeWei": null
+  },
+  "channel": {
+    "transactions": 2,
+    "openGas": "93253",
+    "closeGas": "69709",
+    "gasUsed": "162962",
+    "l2FeeWei": "162962100930719",
+    "l1FeeWei": null,
+    "vouchers": 100,
+    "avgVoucherSignAndVerifyMs": 5.18
+  },
+  "gasReductionPercent": 92.23,
+  "breakEvenPayments": 8,
+  "txHashes": {
+    "open": "0x5f7c08c5de97f86efbdf55914a0805883efaca815da5eedc536aaa0332272e5e",
+    "close": "0x2420b3856c732fbac112696bf94cfafb9029e2a91d59e5386c9f9c08645a18a7",
+    "firstTransfer": "0xc1e1a0d7adf50774943e970da73cd0ce4a6facdbffe2e4f55d432b7c5a6c6f14"
+  }
+}
