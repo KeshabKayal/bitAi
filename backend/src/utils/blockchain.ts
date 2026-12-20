@@ -1,14 +1,5 @@
 import { ethers } from 'ethers';
 
-// Generate a new wallet for an agent
-export const generateAgentWallet = (): { address: string; privateKey: string } => {
-    const wallet = ethers.Wallet.createRandom();
-    return {
-        address: wallet.address,
-        privateKey: wallet.privateKey,
-    };
-};
-
 // Verify a signed message
 export const verifyMessage = (message: string, signature: string): string => {
     return ethers.verifyMessage(message, signature);

@@ -37,16 +37,17 @@ export interface Agent {
 }
 
 export interface ServiceDef {
-    type: 'translation' | 'image_gen' | 'scraper' | 'summarizer';
+    type: 'translation' | 'scraper' | 'summarizer' | 'pdf_loader';
     description: string;
-    inputSchema: Record<string, unknown>;
-    outputSchema: Record<string, unknown>;
+    endpoint?: string;
+    inputSchema?: Record<string, unknown>;
+    outputSchema?: Record<string, unknown>;
 }
 
 export interface PricingDef {
     serviceType: string;
     priceUsdc: number;
-    unit: string; // e.g., "per 100 words", "per image", "per page"
+    unit?: string; // e.g., "per request"
 }
 
 // Payment Channel Types

@@ -10,6 +10,10 @@ export const config = {
     // Yellow Network (ClearNode)
     yellowWsUrl: process.env.YELLOW_WS_URL || 'wss://clearnet-sandbox.yellow.com/ws',
 
+    // Bearer token for admin-only routes (agent registration, reputation, deactivation).
+    // Admin routes are disabled when unset.
+    adminToken: process.env.ADMIN_TOKEN || '',
+
     // Base Sepolia Testnet (for on-chain settlement)
     baseSepolia: {
         rpcUrl: process.env.BASE_SEPOLIA_RPC || 'https://sepolia.base.org',

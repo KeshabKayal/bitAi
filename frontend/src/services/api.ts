@@ -4,13 +4,10 @@ import type {
   // Health
   HealthResponse,
   // Agents
-  RegisterAgentRequest,
-  RegisterAgentResponse,
   GetAgentsResponse,
   GetAgentResponse,
   ExecuteServiceRequest,
   ExecuteServiceResponse,
-  UpdateReputationRequest,
   // Workflows
   ExecuteWorkflowRequest,
   ExecuteWorkflowResponse,
@@ -68,13 +65,6 @@ export const api = {
   // ============================================
 
   /**
-   * Register a new AI agent
-   * POST /api/agents/register
-   */
-  registerAgent: (data: RegisterAgentRequest): Promise<AxiosResponse<RegisterAgentResponse>> =>
-    axios.post(`${API_BASE}/api/agents/register`, data),
-
-  /**
    * List all active agents, optionally filter by service type
    * GET /api/agents?service_type=translation
    */
@@ -99,16 +89,6 @@ export const api = {
     data: ExecuteServiceRequest
   ): Promise<AxiosResponse<ExecuteServiceResponse>> =>
     axios.post(`${API_BASE}/api/agents/${wallet}/execute`, data),
-
-  /**
-   * Update agent reputation (admin use)
-   * PATCH /api/agents/:wallet/reputation
-   */
-  updateReputation: (
-    wallet: string,
-    data: UpdateReputationRequest
-  ): Promise<AxiosResponse<{ success: boolean }>> =>
-    axios.patch(`${API_BASE}/api/agents/${wallet}/reputation`, data),
 
   // ============================================
   // Orchestrator (Multi-Agent Workflows)

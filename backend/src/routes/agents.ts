@@ -1,19 +1,20 @@
 import { Router, Request, Response } from 'express';
-import { AgentService, AgentRegistrationResult, ExecutionResult } from '../services/AgentService';
+import { AgentService, ExecutionResult } from '../services/AgentService';
+import { requireAdmin } from '../middleware/requireAdmin';
 import { PaymentService } from '../services/PaymentService';
 import { ApiResponse, Agent, PricingDef } from '../types';
 
 const router = Router();
 
-// Register a new agent (returns wallet + privateKey)
-router.post('/register', async (req: Request, res: Response) => {
+// Register a new agent (admin only). The body supplies the agent's own payout wallet.
+router.post('/register', requireAdmin, async (req: Request, res: Response) => {
     try {
-        const { services, pricing } = req.body;
+        const { services, pricing, wallet } = req.body;
 
-        if (!services || !pricing) {
+        if (!services || !pricing || !wallet) {
             res.status(400).json({
                 success: false,
-                error: 'Services and pricing are required',
+                error: 'services, pricing and wallet (payout address) are required',
             } as ApiResponse<null>);
             return;
         }
@@ -30,21 +31,17 @@ router.post('/register', async (req: Request, res: Response) => {
             }
         }
 
-        const result = await AgentService.register(services, pricing);
+        const agent = await AgentService.register(services, pricing, wallet);
 
-        // Return agent + privateKey (agent should store privateKey securely)
         res.status(201).json({
             success: true,
-            data: {
-                ...result.agent,
-                privateKey: result.privateKey, // Agent keeps this for signing
-            },
-        } as ApiResponse<Agent & { privateKey: string }>);
+            data: agent,
+        } as ApiResponse<Agent>);
     } catch (error) {
         console.error('Error registering agent:', error);
-        res.status(500).json({
+        res.status(400).json({
             success: false,
-            error: 'Failed to register agent',
+            error: error instanceof Error ? error.message : 'Failed to register agent',
         } as ApiResponse<null>);
     }
 });
@@ -131,8 +128,8 @@ router.get('/:wallet', async (req: Request, res: Response) => {
     }
 });
 
-// Update agent reputation
-router.patch('/:wallet/reputation', async (req: Request, res: Response) => {
+// Update agent reputation (admin only)
+router.patch('/:wallet/reputation', requireAdmin, async (req: Request, res: Response) => {
     try {
         const wallet = req.params.wallet as string;
         const { delta } = req.body;
@@ -168,8 +165,8 @@ router.patch('/:wallet/reputation', async (req: Request, res: Response) => {
     }
 });
 
-// Deactivate agent
-router.delete('/:wallet', async (req: Request, res: Response) => {
+// Deactivate agent (admin only)
+router.delete('/:wallet', requireAdmin, async (req: Request, res: Response) => {
     try {
         const wallet = req.params.wallet as string;
         const success = await AgentService.deactivate(wallet);

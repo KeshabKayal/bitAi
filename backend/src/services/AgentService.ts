@@ -1,19 +1,12 @@
 import { Agent, ServiceDef, PricingDef } from '../types';
-import { generateAgentWallet, generateId } from '../utils/blockchain';
+import { ethers } from 'ethers';
+import { generateId } from '../utils/blockchain';
 import { getSQL } from './DatabaseService';
 
 // In-memory cache (used when database not available or for fast lookups)
 const agentsCache: Map<string, Agent> = new Map();
-// Store private keys separately (in production, agent keeps its own key)
-const agentKeys: Map<string, string> = new Map();
 // Track if we've loaded from DB
 let cacheInitialized = false;
-
-// Agent registration result includes privateKey for the agent to keep
-export interface AgentRegistrationResult {
-    agent: Agent;
-    privateKey: string;
-}
 
 // Service execution result
 export interface ExecutionResult {
@@ -59,14 +52,22 @@ export class AgentService {
         cacheInitialized = true;
     }
 
-    // Register a new agent with auto-generated wallet
+    // Register a new agent. The agent operator supplies its own payout address;
+    // the backend never generates or stores agent private keys.
     static async register(
         services: ServiceDef[],
-        pricing: PricingDef[]
-    ): Promise<AgentRegistrationResult> {
+        pricing: PricingDef[],
+        payoutWallet: string
+    ): Promise<Agent> {
         await this.ensureCacheInitialized();
 
-        const { address, privateKey } = generateAgentWallet();
+        if (!ethers.isAddress(payoutWallet)) {
+            throw new Error('A valid payout wallet address is required');
+        }
+        const address = ethers.getAddress(payoutWallet);
+        if (agentsCache.has(address)) {
+            throw new Error('An agent with this wallet is already registered');
+        }
 
         const agent: Agent = {
             id: generateId(),
@@ -94,11 +95,10 @@ export class AgentService {
 
         // Always update cache
         agentsCache.set(agent.wallet, agent);
-        agentKeys.set(agent.wallet, privateKey);
 
         console.log(`[Agent] Registered: ${agent.wallet.slice(0, 10)}... | Services: ${services.map(s => s.type).join(', ')}`);
 
-        return { agent, privateKey };
+        return agent;
     }
 
     /**
@@ -249,11 +249,6 @@ export class AgentService {
         return { success: true, output, cost, duration };
     }
 
-    // Get agent's private key (for payment signing)
-    static getPrivateKey(wallet: string): string | null {
-        return agentKeys.get(wallet) || null;
-    }
-
     // Get all agents
     static async getAll(): Promise<Agent[]> {
         await this.ensureCacheInitialized();
@@ -326,11 +321,6 @@ export class AgentService {
         return true;
     }
 
-    // Store private key (for agents registered with external wallets)
-    static setPrivateKey(wallet: string, privateKey: string): void {
-        agentKeys.set(wallet, privateKey);
-    }
-
     // Get agent count (for debugging)
     static async getCount(): Promise<{ cache: number; database: number }> {
         await this.ensureCacheInitialized();
@@ -369,7 +359,6 @@ export class AgentService {
 
         // Clear cache
         agentsCache.clear();
-        agentKeys.clear();
         cacheInitialized = false;
 
         console.log('[Agent] Cache cleared');

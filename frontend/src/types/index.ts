@@ -24,23 +24,12 @@ export interface Pricing {
 export interface Agent {
   id: string;
   wallet: string;
-  privateKey?: string; // Only returned on registration
   services: Service[];
   pricing: Pricing[];
   reputation: number;
   active: boolean;
   createdAt?: string;
   updatedAt?: string;
-}
-
-export interface RegisterAgentRequest {
-  services: Service[];
-  pricing: Pricing[];
-}
-
-export interface RegisterAgentResponse {
-  success: boolean;
-  data: Agent;
 }
 
 export interface GetAgentsResponse {
