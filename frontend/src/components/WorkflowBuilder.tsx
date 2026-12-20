@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { DemoBadge } from './DemoBadge';
 import { motion, AnimatePresence } from 'framer-motion';
 import { IoCheckmarkCircle, IoFolderOpen, IoTime } from 'react-icons/io5';
 import { Workflow, X, Play, Loader2, Sparkles, CheckCircle2, AlertTriangle, Search, FileText, Globe, Palette, FileUp, Copy, Check } from 'lucide-react';
@@ -400,6 +401,7 @@ export function WorkflowBuilder({ wallet, refreshBalance }: Omit<WorkflowBuilder
                   <div className="text-xs text-gray-500 mb-2 font-mono">
                     Agent: {step.agentWallet.slice(0, 10)}...{step.agentWallet.slice(-8)}
                   </div>
+                  {step.demo && <DemoBadge reason={step.demoReason} />}
                   {step.output !== null && step.output !== undefined && (
                     <div className="mt-2 relative group">
                       <div className="glass rounded-lg p-3 text-sm text-gray-300 max-h-48 overflow-y-auto pr-8">

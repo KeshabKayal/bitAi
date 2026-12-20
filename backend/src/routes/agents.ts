@@ -1,5 +1,5 @@
 import { Router, Request, Response } from 'express';
-import { AgentService, ExecutionResult } from '../services/AgentService';
+import { AgentService } from '../services/AgentService';
 import { requireAdmin } from '../middleware/requireAdmin';
 import { PaymentService } from '../services/PaymentService';
 import { ApiResponse, Agent, PricingDef } from '../types';
@@ -42,36 +42,6 @@ router.post('/register', requireAdmin, async (req: Request, res: Response) => {
         res.status(400).json({
             success: false,
             error: error instanceof Error ? error.message : 'Failed to register agent',
-        } as ApiResponse<null>);
-    }
-});
-
-// Execute a service on an agent
-router.post('/:wallet/execute', async (req: Request, res: Response) => {
-    try {
-        const wallet = req.params.wallet as string;
-        const { service_type, input } = req.body;
-
-        if (!service_type) {
-            res.status(400).json({
-                success: false,
-                error: 'service_type is required',
-            } as ApiResponse<null>);
-            return;
-        }
-
-        const result = await AgentService.execute(wallet, service_type, input || {});
-
-        res.json({
-            success: true,
-            data: result,
-        } as ApiResponse<ExecutionResult>);
-    } catch (error: unknown) {
-        console.error('Error executing service:', error);
-        const errorMessage = error instanceof Error ? error.message : 'Failed to execute service';
-        res.status(400).json({
-            success: false,
-            error: errorMessage,
         } as ApiResponse<null>);
     }
 });

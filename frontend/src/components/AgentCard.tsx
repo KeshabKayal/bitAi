@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { DemoBadge } from './DemoBadge';
 import { motion } from 'framer-motion';
 import { IoCloseCircle } from 'react-icons/io5';
 import { Globe, Palette, Search, FileText, Bot, Circle, Play, Loader2, CheckCircle2, AlertCircle, Beaker, Terminal, LineChart, Shield, PenTool, Megaphone, TrendingUp, CheckCircle } from 'lucide-react';
@@ -231,7 +232,7 @@ export function AgentCard({ agent, wallet }: Props) {
   const [detailOpen, setDetailOpen] = useState(false);
   const [inputs, setInputs] = useState<Record<string, string>>({});
   const [executing, setExecuting] = useState(false);
-  const [result, setResult] = useState<{ output: unknown; cost: number; duration: number } | null>(null);
+  const [result, setResult] = useState<{ output: unknown; cost: number; duration: number; demo?: boolean; demoReason?: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const firstService = agent.services[0];
@@ -380,7 +381,9 @@ export function AgentCard({ agent, wallet }: Props) {
       setResult({
         output: stepResult.output,
         cost: stepResult.cost,
-        duration: stepResult.duration
+        duration: stepResult.duration,
+        demo: stepResult.demo,
+        demoReason: stepResult.demoReason,
       });
 
       saveToHistory({
@@ -706,6 +709,7 @@ export function AgentCard({ agent, wallet }: Props) {
                     ${result.cost.toFixed(4)} • {(result.duration / 1000).toFixed(2)}s
                   </span>
                 </div>
+                {result.demo && <DemoBadge reason={result.demoReason} />}
                 <div className="glass rounded-lg p-3 max-h-64 overflow-y-auto">
                   {formatOutput(result.output, serviceType)}
                 </div>

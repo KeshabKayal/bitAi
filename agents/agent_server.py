@@ -34,6 +34,19 @@ translator = Translator()
 scraper = ScraperAgent()
 
 
+class LLMUnavailable(Exception):
+    """Gemini failed (bad/missing key, quota exhausted, model error)."""
+
+
+def run_llm_agent(agent, text):
+    try:
+        return agent.execute(text)
+    except Exception as e:
+        # Log the detail server-side only; it can include request metadata.
+        print(f"[AgentServer] Gemini call failed: {e.__class__.__name__}: {str(e)[:300]}")
+        raise LLMUnavailable()
+
+
 @app.route('/health', methods=['GET'])
 def health():
     return jsonify({"status": "ok", "agents": ["summarizer", "translator", "pdf_loader", "scraper"]})
@@ -65,7 +78,7 @@ def execute():
                 text = input_data
             else:
                 text = input_data.get('text') or input_data.get('prompt') or input_data.get('output') or str(input_data)
-            result = summarizer.execute(text)
+            result = run_llm_agent(summarizer, text)
             
         elif service_type == 'translation':
             # Extract text from input - handle string (chained workflow) or dict
@@ -73,7 +86,7 @@ def execute():
                 text = input_data
             else:
                 text = input_data.get('text') or input_data.get('output') or str(input_data)
-            result = translator.execute(text)
+            result = run_llm_agent(translator, text)
             
         elif service_type == 'pdf_loader':
             if pdf_loader:
@@ -105,6 +118,13 @@ def execute():
             "cost": result.get('cost', 0)
         })
         
+    except LLMUnavailable:
+        return jsonify({
+            "success": False,
+            "error_type": "llm_unavailable",
+            "error": "The AI model is unavailable (Gemini error or quota exhausted)"
+        }), 503
+
     except Exception as e:
         print(f"[AgentServer] Error: {e}")
         return jsonify({

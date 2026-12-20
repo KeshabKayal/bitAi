@@ -2,6 +2,8 @@ import { Agent, ServiceDef, PricingDef } from '../types';
 import { ethers } from 'ethers';
 import { generateId } from '../utils/blockchain';
 import { getSQL } from './DatabaseService';
+import { DemoService } from './DemoService';
+import { config } from '../config';
 
 // In-memory cache (used when database not available or for fast lookups)
 const agentsCache: Map<string, Agent> = new Map();
@@ -14,6 +16,16 @@ export interface ExecutionResult {
     output: unknown;
     cost: number;
     duration: number;
+    demo?: boolean;       // true when DEMO_MODE served a fallback because Gemini was unavailable
+    demoReason?: string;
+}
+
+function agentErrorMessage(output: unknown): string {
+    if (typeof output === 'string' && output) return output;
+    if (output && typeof output === 'object' && typeof (output as { error?: unknown }).error === 'string') {
+        return (output as { error: string }).error;
+    }
+    return 'Agent could not complete the task';
 }
 
 export class AgentService {
@@ -103,7 +115,8 @@ export class AgentService {
 
     /**
      * Execute a service by calling the Python agent server.
-     * Falls back to mock if agent server is not available.
+     * Never fabricates output: failures throw, except that with DEMO_MODE=true a
+     * Gemini outage on an LLM agent returns a clearly flagged, free demo response.
      */
     static async execute(
         wallet: string,
@@ -125,7 +138,7 @@ export class AgentService {
         const startTime = Date.now();
 
         // Try to call the Python agent server
-        const agentServerUrl = process.env.AGENT_SERVER_URL || 'http://localhost:5001';
+        const agentServerUrl = config.agentServerUrl;
 
         // Prepare input
         let processedInput = input;
@@ -199,54 +212,47 @@ export class AgentService {
         }
 
 
-        let output: unknown;
+        let response: globalThis.Response;
         try {
-            const response = await fetch(`${agentServerUrl}/execute`, {
+            response = await fetch(`${agentServerUrl}/execute`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    service_type: serviceType,
-                    input: processedInput
-                })
+                body: JSON.stringify({ service_type: serviceType, input: processedInput }),
+                signal: AbortSignal.timeout(120_000),
             });
-
-            if (response.ok) {
-                const result = await response.json() as { success: boolean; output?: unknown; error?: string };
-                if (result.success) {
-                    output = result.output;
-                    console.log(`[Agent] ${wallet.slice(0, 10)}... executed ${serviceType} via Python agent | Cost: $${cost}`);
-                } else {
-                    throw new Error(result.error || 'Agent execution failed');
-                }
-            } else {
-                throw new Error(`Agent server returned ${response.status}`);
-            }
         } catch (error) {
-            // Fallback to mock if agent server not available
-            console.log(`[Agent] Python agent server not available, using mock for ${serviceType}`);
-            switch (serviceType) {
-                case 'translation':
-                    output = { translated: `[Translated] ${JSON.stringify(input)}`, language: 'hi' };
-                    break;
-                case 'image_gen':
-                    output = { imageUrl: `https://placeholder.com/ai-generated-${Date.now()}.png` };
-                    break;
-                case 'scraper':
-                    output = { data: { title: 'Scraped Content', content: 'Mock scraped data...' } };
-                    break;
-                case 'summarizer':
-                    output = { summary: `Summary of: ${JSON.stringify(input).slice(0, 50)}...` };
-                    break;
-                default:
-                    output = { result: 'Service executed', input };
+            console.error(`[Agent] Agent server unreachable at ${agentServerUrl}:`, error);
+            throw new Error('Agent server is unreachable');
+        }
+
+        const result = await response.json().catch(() => ({})) as {
+            success?: boolean; output?: unknown; cost?: number; error?: string; error_type?: string;
+        };
+
+        let output: unknown;
+        let demoReason: string | undefined;
+
+        if (response.ok && result.success) {
+            // Agents report cost 0 when they could not do the work (bad URL, unreadable PDF...)
+            if (result.cost === 0) {
+                throw new Error(agentErrorMessage(result.output));
             }
+            output = result.output;
+        } else if (result.error_type === 'llm_unavailable' && config.demoMode && DemoService.supports(serviceType)) {
+            const demo = DemoService.respond(serviceType, processedInput);
+            output = demo.output;
+            demoReason = demo.reason;
+            console.warn(`[Agent] DEMO_MODE fallback for ${serviceType}: Gemini unavailable`);
+        } else {
+            throw new Error(result.error || `Agent server returned ${response.status}`);
         }
 
         const duration = Date.now() - startTime;
 
-        console.log(`[Agent] ${wallet.slice(0, 10)}... executed ${serviceType} | Cost: $${cost}`);
+        const charged = demoReason ? 0 : cost;
+        console.log(`[Agent] ${wallet.slice(0, 10)}... executed ${serviceType} | Cost: $${charged}${demoReason ? ' (demo, not charged)' : ''}`);
 
-        return { success: true, output, cost, duration };
+        return { success: true, output, cost: charged, duration, demo: Boolean(demoReason), demoReason };
     }
 
     // Get all agents

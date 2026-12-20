@@ -20,6 +20,13 @@ export const config = {
     // Admin routes are disabled when unset.
     adminToken: process.env.ADMIN_TOKEN || '',
 
+    // Python agent server (gunicorn on localhost inside the same container)
+    agentServerUrl: process.env.AGENT_SERVER_URL || 'http://127.0.0.1:5001',
+
+    // When true, a Gemini outage on summarizer/translation returns a flagged, free
+    // fallback response instead of an error. Never used for any other failure.
+    demoMode: process.env.DEMO_MODE === 'true',
+
     // Base Sepolia Testnet (for on-chain settlement)
     baseSepolia: {
         rpcUrl: process.env.BASE_SEPOLIA_RPC || 'https://sepolia.base.org',

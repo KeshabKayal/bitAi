@@ -79,7 +79,9 @@ export interface WorkflowStepResult {
   output: unknown;
   cost: number;
   duration: number;
-  paymentTxId: string;
+  paymentTxId?: string;
+  demo?: boolean;       // DEMO_MODE fallback because Gemini was unavailable (not charged)
+  demoReason?: string;
 }
 
 export interface ExecuteWorkflowRequest {

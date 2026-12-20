@@ -6,8 +6,6 @@ import type {
   // Agents
   GetAgentsResponse,
   GetAgentResponse,
-  ExecuteServiceRequest,
-  ExecuteServiceResponse,
   // Workflows
   ExecuteWorkflowRequest,
   ExecuteWorkflowResponse,
@@ -79,16 +77,6 @@ export const api = {
    */
   getAgent: (wallet: string): Promise<AxiosResponse<GetAgentResponse>> =>
     axios.get(`${API_BASE}/api/agents/${wallet}`),
-
-  /**
-   * Execute a service on an agent (for testing)
-   * POST /api/agents/:wallet/execute
-   */
-  executeService: (
-    wallet: string,
-    data: ExecuteServiceRequest
-  ): Promise<AxiosResponse<ExecuteServiceResponse>> =>
-    axios.post(`${API_BASE}/api/agents/${wallet}/execute`, data),
 
   // ============================================
   // Orchestrator (Multi-Agent Workflows)

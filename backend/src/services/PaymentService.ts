@@ -10,6 +10,11 @@ import {
 } from '../types';
 
 export class PaymentService {
+    /** Channel units: $1 of task price = 1e15 wei (0.001 ETH). */
+    static toUnits(amountUsd: number): number {
+        return Math.floor(amountUsd * 1e15);
+    }
+
     /**
      * Transfer funds with automatic transaction logging
      */
@@ -20,9 +25,7 @@ export class PaymentService {
         amount: number,
         actualRecipient?: string // For logging the actual agent that provided service
     ) {
-        // Convert dollar amount to wei-like units (multiply by 1e15 for reasonable precision)
-        // This ensures small amounts like $0.03 become 30000000000000 (30 trillion units)
-        const amountInUnits = Math.floor(amount * 1e15).toString();
+        const amountInUnits = PaymentService.toUnits(amount).toString();
 
         // Execute payment via Yellow
         const result = await YellowService.sendPayment(
