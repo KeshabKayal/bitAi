@@ -2,6 +2,7 @@ import { ethers } from 'ethers';
 import { config } from '../config';
 import { PaymentChannel, StateUpdate, Transaction } from '../types';
 import { generateId } from '../utils/blockchain';
+import { getSQL } from './DatabaseService';
 
 // Off-chain payment-channel ledger (in memory).
 // A channel is funded by a verified on-chain deposit; each task payment moves balance
@@ -20,13 +21,82 @@ interface ChannelSession {
 
 const sessions: Map<string, ChannelSession> = new Map();
 
+// Persist channel state when a database is configured, so a restart (e.g. a free-tier
+// host waking from sleep) doesn't lose channels whose deposits are already on-chain.
+async function persistChannel(channel: PaymentChannel, sessionId?: string, depositTxHash?: string) {
+    const sql = getSQL();
+    if (!sql) return;
+    await sql`
+        INSERT INTO payment_channels
+            (channel_id, session_id, agent_a, agent_b, balance_a, balance_b, nonce, status, deposit_tx_hash, created_at, updated_at, settled_at)
+        VALUES
+            (${channel.channelId}, ${sessionId ?? null}, ${channel.agentA}, ${channel.agentB},
+             ${channel.balanceA}, ${channel.balanceB}, ${channel.nonce}, ${channel.status},
+             ${depositTxHash ?? null}, ${channel.createdAt}, NOW(),
+             ${channel.status === 'settled' ? new Date() : null})
+        ON CONFLICT (channel_id) DO UPDATE SET
+            balance_a = EXCLUDED.balance_a,
+            balance_b = EXCLUDED.balance_b,
+            nonce = EXCLUDED.nonce,
+            status = EXCLUDED.status,
+            updated_at = NOW(),
+            settled_at = EXCLUDED.settled_at
+    `;
+}
+
 export class ChannelService {
+    // Load open (and recently closed) channels from the database on boot
+    static async loadFromDatabase(): Promise<number> {
+        const sql = getSQL();
+        if (!sql) return 0;
+        const rows = await sql`
+            SELECT channel_id, session_id, agent_a, agent_b, balance_a, balance_b, nonce, status, created_at, updated_at
+            FROM payment_channels
+            WHERE status = 'open' OR updated_at > NOW() - INTERVAL '7 days'
+        `;
+        for (const row of rows) {
+            const channel: PaymentChannel = {
+                channelId: row.channel_id,
+                agentA: row.agent_a,
+                agentB: row.agent_b,
+                balanceA: Number(row.balance_a),
+                balanceB: Number(row.balance_b),
+                nonce: row.nonce,
+                status: row.status,
+                openTxHash: row.session_id,
+                createdAt: new Date(row.created_at),
+                updatedAt: new Date(row.updated_at ?? row.created_at),
+            };
+            channels.set(channel.channelId, channel);
+            if (row.session_id) {
+                sessions.set(row.session_id, {
+                    sessionId: row.session_id,
+                    channelId: channel.channelId,
+                    userAddress: channel.agentA,
+                    partnerAddress: channel.agentB,
+                    status: channel.status === 'open' ? 'open' : 'closed',
+                });
+            }
+        }
+        console.log(`[Channel] Loaded ${rows.length} channels from database`);
+        return rows.length;
+    }
+
+    // True if this deposit tx already funded a channel (checked in the DB when available)
+    static async isDepositUsed(txHash: string): Promise<boolean> {
+        const sql = getSQL();
+        if (!sql) return false;
+        const rows = await sql`SELECT 1 FROM payment_channels WHERE deposit_tx_hash = ${txHash.toLowerCase()} LIMIT 1`;
+        return rows.length > 0;
+    }
+
     // Open a channel record (called after the deposit has been verified on-chain)
     static async createSession(
         userAddress: string,
         partnerAddress: string,
         userBalance: string,
-        partnerBalance: string
+        partnerBalance: string,
+        depositTxHash?: string
     ): Promise<{ sessionId: string; channelId: string }> {
         const channelId = generateId();
         const sessionId = generateId();
@@ -39,8 +109,6 @@ export class ChannelService {
             partnerAddress,
             status: 'open',
         };
-        sessions.set(sessionId, session);
-
         // Create local channel record
         const channel: PaymentChannel = {
             channelId,
@@ -54,7 +122,10 @@ export class ChannelService {
             createdAt: new Date(),
             updatedAt: new Date(),
         };
+        // Persist first: the unique deposit hash rejects a replayed deposit
+        await persistChannel(channel, sessionId, depositTxHash?.toLowerCase());
         channels.set(channelId, channel);
+        sessions.set(sessionId, session);
 
         return { sessionId, channelId };
     }
@@ -89,6 +160,7 @@ export class ChannelService {
         channel.nonce++;
         channel.updatedAt = new Date();
         channels.set(channelId, channel);
+        await persistChannel(channel);
 
         // Create transaction record
         const tx: Transaction = {
@@ -145,6 +217,7 @@ export class ChannelService {
         channel.status = 'settled';
         channel.updatedAt = new Date();
         channels.set(channelId, channel);
+        await persistChannel(channel);
 
         for (const [key, s] of sessions) {
             if (s.channelId === channelId) sessions.delete(key);

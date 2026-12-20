@@ -161,7 +161,7 @@ export class WalletService {
             throw new Error('Invalid transaction hash');
         }
         const hashKey = txHash.toLowerCase();
-        if (usedDepositTxs.has(hashKey)) {
+        if (usedDepositTxs.has(hashKey) || await ChannelService.isDepositUsed(hashKey)) {
             throw new Error('This deposit has already been used to open a channel');
         }
 
@@ -192,7 +192,8 @@ export class WalletService {
             userAddress,
             config.platformWallet,
             weiAmount,
-            '0'
+            '0',
+            hashKey
         );
 
         console.log(`[Wallet] Verified deposit ${txHash.slice(0, 10)}... (${ethers.formatEther(tx.value)} ETH), opened channel ${channelId.slice(0, 10)}...`);

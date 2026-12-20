@@ -96,6 +96,10 @@ export async function initDatabase() {
             )
         `;
 
+        // A verified deposit can fund exactly one channel, even across restarts
+        await sql`ALTER TABLE payment_channels ADD COLUMN IF NOT EXISTS deposit_tx_hash VARCHAR(80) UNIQUE`;
+        await sql`ALTER TABLE payment_channels ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP DEFAULT NOW()`;
+
         // Workflow payments (revenue share distribution)
         await sql`
             CREATE TABLE IF NOT EXISTS workflow_payments (

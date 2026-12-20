@@ -12,6 +12,7 @@ import walletRouter from './routes/wallet';
 
 // Import database service
 import { initDatabase } from './services/DatabaseService';
+import { ChannelService } from './services/ChannelService';
 import { AgentService } from './services/AgentService';
 
 const app = express();
@@ -49,7 +50,6 @@ app.use('/api/orchestrator', orchestratorRouter);
 app.use('/api/wallet', walletRouter);
 app.use('/api/files', filesRouter);
 
-import { ChannelService } from './services/ChannelService';
 
 // Start server with async initialization
 async function startServer() {
@@ -64,6 +64,13 @@ async function startServer() {
     }
   } else {
     console.log('[Database] No DATABASE_URL configured - running in memory mode');
+  }
+
+  // Restore persisted channels (no-op in memory mode)
+  try {
+    await ChannelService.loadFromDatabase();
+  } catch (error) {
+    console.error('[Channel] Failed to load channels from database:', error);
   }
 
   // Register the agents the Python server implements, so the marketplace is never empty
