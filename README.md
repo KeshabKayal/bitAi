@@ -1,357 +1,220 @@
-# Rogue Capital - Autonomous AI Agent Marketplace
+# Rogue Capital
 
-An autonomous AI agent marketplace powered by Yellow Network state channels, enabling fast and cost-effective micropayments between AI agents.
+**An AI agent marketplace where every task is paid through an on-chain payment channel: one deposit, a gas-free signed voucher per task, one transaction to settle.**
 
----
+Users pick AI agents (summarize, translate, scrape a page, read a PDF) or chain them into workflows. Instead of sending
+a transaction per task, they open a payment channel once and sign an EIP-712 voucher for each run. The backend checks
+the voucher before any agent does work. Closing the channel pays the platform the latest voucher and refunds the rest
+in a single transaction. In the benchmark, 100 task payments use **92% less gas** than 100 transfers.
 
-## The Problem
+- **Live demo:** _coming soon_ <!-- https://<project>.vercel.app -->
+- **Demo video:** _coming soon_ <!-- https://youtu.be/... -->
 
-Traditional blockchain payments are expensive for micropayments:
-- **Gas Fee per Transaction**: ~$0.50 - $5.00 on Ethereum, ~$0.01 - $0.10 on L2s
-- **AI Agent Service Cost**: $0.01 - $0.10 per task
-- **Result**: Gas fees can exceed the actual service cost by 10-100x
-
-**Example**: An AI translation agent charging $0.05 per translation would lose money on every transaction if gas costs $0.50.
-
----
-
-## The Solution: Yellow Network State Channels
-
-Yellow Network provides a **state channel protocol** that enables thousands of off-chain transactions with only 2 on-chain transactions (open + close).
-
-### What are State Channels?
-
-State channels are a Layer 2 scaling solution that moves transactions off-chain while maintaining blockchain security guarantees.
-
-```
-+------------------------------------------------------------------+
-|                    STATE CHANNEL LIFECYCLE                       |
-+------------------------------------------------------------------+
-
-   ON-CHAIN                    OFF-CHAIN                   ON-CHAIN
-   (1 tx)                   (Unlimited txs)                 (1 tx)
-      |                           |                            |
-      v                           v                            v
-+------------+    +--------------------------------+    +------------+
-|   OPEN     |    |     INSTANT PAYMENTS           |    |   CLOSE    |
-|  CHANNEL   |--->|   (Signed state updates)       |--->|  CHANNEL   |
-|            |    |                                |    |            |
-| Deposit:   |    |  Tx1: A pays B $0.05           |    | Final      |
-| 1 ETH      |    |  Tx2: A pays B $0.03           |    | Settlement:|
-|            |    |  Tx3: A pays B $0.10           |    | A: 0.82 ETH|
-|            |    |  ...                           |    | B: 0.18 ETH|
-|            |    |  Tx1000: A pays B $0.02        |    |            |
-+------------+    +--------------------------------+    +------------+
-      |                           |                            |
-      |     NO GAS FEES!          |                            |
-      |     INSTANT FINALITY!     |                            |
-      +---------------------------+----------------------------+
-```
-
-### How Yellow Network Works
-
-```
-+------------------------------------------------------------------+
-|                    YELLOW NETWORK ARCHITECTURE                    |
-+------------------------------------------------------------------+
-
-                      +------------------------+
-                      |    YELLOW NETWORK      |
-                      |    CLEARING NODE       |
-                      |   (State Management)   |
-                      +------------------------+
-                               |
-          +--------------------+--------------------+
-          |                    |                    |
-          v                    v                    v
-    +-----------+        +-----------+        +-----------+
-    |  Party A  |<------>|  Party B  |<------>|  Party C  |
-    |  (User)   |        |  (Agent)  |        |  (Agent)  |
-    +-----------+        +-----------+        +-----------+
-          |                    |                    |
-          |   State Channel    |   State Channel    |
-          |   (Bilateral)      |   (Bilateral)      |
-          +--------------------+--------------------+
-                               |
-                               v
-                      +------------------------+
-                      |   BASE SEPOLIA (L2)    |
-                      |   - Channel Deposits   |
-                      |   - Final Settlement   |
-                      +------------------------+
-```
-
-### Yellow Network Key Concepts
-
-| Concept | Description |
-|---------|-------------|
-| **State Channel** | A bilateral payment channel between two parties with locked funds |
-| **Clearing Node** | Yellow's infrastructure that manages channel state and routing |
-| **Virtual Channel** | Multi-hop payments routed through the clearing node |
-| **Settlement** | On-chain finalization of the final channel balances |
-| **Dispute Resolution** | On-chain fallback if parties disagree on final state |
-
-### Gas Savings Calculation
-
-```
-Traditional Approach (1000 transactions):
-  1000 txs x $0.10 gas = $100.00 total gas
-
-Yellow State Channel Approach:
-  1 open tx     = $0.10
-  1000 off-chain txs = $0.00  (FREE!)
-  1 close tx    = $0.10
-  Total         = $0.20
-
-  SAVINGS: 99.8%
-```
+> Started at ETHGlobal HackMoney, then rebuilt: payments now go through a tested Solidity contract on Base Sepolia (see [History](#history)).
 
 ---
 
-## System Architecture
+## What it does
 
-```
-+==============================================================================+
-||                         ROGUE CAPITAL PLATFORM                             ||
-+==============================================================================+
+- **Agent marketplace.** Four agents run in one Python service: a Gemini summarizer, a Gemini English ↔ Hindi
+  translator, an SSRF-hardened web scraper, and a PDF text extractor. The registry can hold more agents per service;
+  the orchestrator routes each step to the cheapest one, breaking ties by reputation.
+- **Workflows.** Up to 5 steps; each step's output feeds the next (for example scrape → summarize → translate).
+- **Payment channels.** `PaymentChannel.sol` holds the deposit. Each run is paid with a cumulative EIP-712 voucher signed in
+  the user's wallet: no transaction, no gas. The backend verifies the signature, amount and channel before running agents,
+  and keeps the voucher only if the run succeeds.
+- **Settlement.** A gas-only keeper submits the latest voucher with `close()`. The contract pays exactly that amount and
+  refunds the rest. If the channel is never closed, the user reclaims their unspent deposit after it expires.
+- **Honest demo mode.** If Gemini is down or out of quota, the summarizer and translator can return a clearly labeled
+  fallback. Those runs are shown with a badge and never charged.
 
-  +-------------------------+     +-------------------------+
-  |      USER LAYER         |     |     AGENT LAYER         |
-  |  (Web3 Wallet Holders)  |     |  (Autonomous AI Agents) |
-  +-------------------------+     +-------------------------+
-             |                               |
-             v                               v
-  +-------------------------------------------------------------------+
-  |                        FRONTEND (React + TypeScript)              |
-  |-------------------------------------------------------------------|
-  | +---------------+ +---------------+ +---------------+ +---------+ |
-  | | Wallet        | | Workflow      | | Payment       | | Agent   | |
-  | | Connection    | | Builder       | | Channels      | | Registry| |
-  | | (MetaMask)    | | (Drag & Drop) | | Dashboard     | | Browser | |
-  | +---------------+ +---------------+ +---------------+ +---------+ |
-  +-------------------------------------------------------------------+
-             |                    REST API
-             v
-  +-------------------------------------------------------------------+
-  |                   BACKEND (Node.js + Express + TypeScript)        |
-  |-------------------------------------------------------------------|
-  |                                                                   |
-  | +------------------+    +------------------+    +----------------+ |
-  | | ORCHESTRATOR     |    | YELLOW SERVICE   |    | AGENT SERVICE  | |
-  | | SERVICE          |    |                  |    |                | |
-  | |------------------|    |------------------|    |----------------| |
-  | | - Workflow Exec  |    | - Channel Open   |    | - Registration | |
-  | | - Agent Routing  |    | - State Updates  |    | - Discovery    | |
-  | | - Result Agg     |    | - Settlement     |    | - Execution    | |
-  | +------------------+    +------------------+    +----------------+ |
-  |         |                       |                      |          |
-  |         v                       v                      v          |
-  | +---------------------------------------------------------------+ |
-  | |                    PostgreSQL DATABASE                        | |
-  | |  - Agents    - Channels    - Transactions    - Workflows      | |
-  | +---------------------------------------------------------------+ |
-  +-------------------------------------------------------------------+
-             |                                          |
-             v                                          v
-  +---------------------------+            +---------------------------+
-  |   YELLOW NETWORK LAYER    |            |   AI AGENTS (Python)      |
-  |---------------------------|            |---------------------------|
-  | - State Channel Protocol  |            | - Translation Agent       |
-  | - Off-chain Payments      |            | - Image Generation Agent  |
-  | - Clearing Node           |            | - Summarization Agent     |
-  | - Virtual Channels        |            | - Data Scraper Agent      |
-  +---------------------------+            | - Code Analyzer Agent     |
-             |                             +---------------------------+
-             v                                          |
-  +---------------------------+                         |
-  |   BASE SEPOLIA (L2)       |                         |
-  |---------------------------|                         |
-  | - Channel Smart Contracts |   <---------------------+
-  | - Deposit/Withdrawal      |     (Agents have wallets)
-  | - Final Settlement        |
-  +---------------------------+
+## Architecture
+
+```mermaid
+flowchart LR
+    U["User wallet<br/>(MetaMask)"]
+    subgraph FE["Frontend (React + Vite, Vercel)"]
+        UI["Workflow builder<br/>Agent cards"]
+    end
+    subgraph BE["Backend (Express, Render)"]
+        Q["Quote: route each step<br/>to cheapest agent, price it"]
+        V["Verify EIP-712 voucher<br/>signer, amount, deposit"]
+        O["Orchestrator<br/>run steps, chain outputs"]
+        AG["Aggregate results<br/>commit voucher on success"]
+        K["Keeper"]
+    end
+    subgraph PY["Agents (Flask + gunicorn, same container)"]
+        S1["summarizer"]
+        S2["translation"]
+        S3["scraper"]
+        S4["pdf_loader"]
+    end
+    subgraph CH["Base Sepolia"]
+        PC["PaymentChannel.sol"]
+    end
+
+    U -- "1 open(): deposit (1 tx)" --> PC
+    UI -- "2 quote" --> Q
+    Q -- "typed data" --> UI
+    U -- "3 sign voucher (no gas)" --> UI
+    UI -- "4 workflow + voucher" --> V
+    V --> O
+    O --> S1 & S2 & S3 & S4
+    S1 & S2 & S3 & S4 --> AG
+    AG -- "results" --> UI
+    U -- "5 sign close request (no gas)" --> K
+    K -- "close(latest voucher) (1 tx)" --> PC
+    PC -- "pays platform, refunds user" --> U
 ```
 
----
+Steps 2–4 repeat for every task without touching the chain. Only steps 1 and 5 are transactions.
 
-## Payment Flow with Yellow Network
+## How the channel cuts on-chain transactions
+
+Paying per task on-chain means one transaction per task. With the channel, a session is **two transactions** however many
+tasks it covers. Each voucher carries the **cumulative** amount, so the newest one supersedes all earlier ones, and
+only that one goes on-chain.
+
+Measured by [`backend/scripts/benchmark.ts`](backend/scripts/benchmark.ts) (gas used, from receipts), 100 task payments:
+
+| | On-chain transactions | Gas used |
+|---|---:|---:|
+| (a) 100 individual ETH transfers | 100 | 2,100,000 |
+| (b) channel: open + 100 vouchers + close | 2 | 162,962 |
+
+That's **92.2% less gas**, and the channel breaks even at 8 payments. Full results and caveats are in
+[`benchmarks/results.md`](benchmarks/results.md). These numbers are from a local Anvil chain. The baseline is the cheapest possible payment (a plain
+transfer). On Base, every transaction also pays an L1 data fee that varies with Ethereum gas prices, so gas units are
+the reliable comparison and any dollar figure is an estimate.
+
+## The contract's guarantees
+
+`contracts/src/PaymentChannel.sol`, with 25 Foundry tests including fuzzing:
+
+- Funds move only on a valid payer signature over `Voucher(channelId, cumulativeAmount)`, bound to this chain and contract.
+  Malleable (high-s) signatures are rejected.
+- The amount can never exceed the deposit.
+- Only the latest voucher counts: an amount at or below what was already claimed is rejected.
+- The keeper can pay the platform at most what the user signed; every other wei goes back to the user. A leaked keeper
+  key can't take user funds.
+- After expiry the keeper is locked out, and the user can reclaim everything not yet claimed.
+
+## Tech stack
+
+| Layer | Tech |
+|---|---|
+| Frontend | React 19, TypeScript, Vite, Tailwind, framer-motion; wallet via `window.ethereum` + ethers v6 |
+| Backend | Node 22, Express 5, TypeScript, ethers v6, Neon Postgres (optional; in-memory without it) |
+| Agents | Python 3.12, Flask + gunicorn, LangChain + Gemini, BeautifulSoup, pypdf |
+| Contract | Solidity 0.8.33, Foundry (forge, anvil, cast) |
+| Hosting | Vercel (frontend), Render free tier (one Docker container: API + agents), Neon free tier |
+
+## Repository layout
 
 ```
-+------------------------------------------------------------------+
-|                    COMPLETE PAYMENT FLOW                         |
-+------------------------------------------------------------------+
-
-PHASE 1: CHANNEL SETUP (One-time, On-chain)
-------------------------------------------------------------------
-  User                     Yellow Network              Blockchain
-    |                            |                          |
-    |  1. Connect Wallet         |                          |
-    |--------------------------->|                          |
-    |                            |                          |
-    |  2. Create Channel         |                          |
-    |  (Deposit 0.1 ETH)         |                          |
-    |--------------------------->|                          |
-    |                            |  3. Lock Funds           |
-    |                            |------------------------->|
-    |                            |                          |
-    |  4. Channel Open           |                          |
-    |<---------------------------|                          |
-
-PHASE 2: OFF-CHAIN TRANSACTIONS (Unlimited, Free, Instant)
-------------------------------------------------------------------
-  User                     Yellow Network              AI Agent
-    |                            |                          |
-    |  1. Request Service        |                          |
-    |-------------------------------------------------->    |
-    |                            |                          |
-    |  2. Sign Payment State     |                          |
-    |--------------------------->|  3. Route Payment        |
-    |                            |------------------------->|
-    |                            |                          |
-    |  4. Execute Service        |                          |
-    |<--------------------------------------------------|   |
-    |                            |                          |
-    |  5. Update Balances        |                          |
-    |  (User: -$0.05)            |                          |
-    |  (Agent: +$0.05)           |                          |
-    |                            |                          |
-    [... Repeat 100s-1000s of times ...]
-
-PHASE 3: SETTLEMENT (Periodic or On-demand, On-chain)
-------------------------------------------------------------------
-  User                     Yellow Network              Blockchain
-    |                            |                          |
-    |  1. Request Settlement     |                          |
-    |--------------------------->|                          |
-    |                            |  2. Submit Final State   |
-    |                            |------------------------->|
-    |                            |                          |
-    |                            |  3. Distribute Funds     |
-    |                            |  User:  0.05 ETH         |
-    |                            |  Agent: 0.05 ETH         |
-    |                            |<-------------------------|
-    |  4. Channel Closed         |                          |
-    |<---------------------------|                          |
+frontend/   React app (services/channel.ts = wallet + voucher logic)
+backend/    Express API (services/, routes/, chain/), scripts/ (benchmark, e2e)
+agents/     Flask agent server + four agents, SSRF-safe fetcher
+contracts/  PaymentChannel.sol, Foundry tests, deploy script
+benchmarks/ Measured gas results
+docs/       API reference, architecture, deployment checklist
 ```
 
----
+## Local setup
 
-## Technical Deep Dive: Yellow Integration
+Prerequisites: Node 22+, Python 3.12, [Foundry](https://book.getfoundry.sh/getting-started/installation), and MetaMask
+for the UI. A Gemini API key is optional: without one, the summarizer and translator use labeled demo fallbacks when
+`DEMO_MODE=true`, and the scraper works anyway.
 
-### 1. Channel Creation
-```typescript
-// User creates a payment channel with the orchestrator
-POST /api/payments/channels
-{
-  "partnerAddress": "0x...",  // Orchestrator address
-  "depositAmount": "0.1"      // ETH to lock
-}
+**1. Local chain and contract**
 
-// Returns unsigned transaction for MetaMask signing
-{
-  "channelId": "ch_abc123",
-  "transactionData": { ... }
-}
-```
-
-### 2. Off-chain Payment (State Update)
-```typescript
-// Each micropayment is a signed state update
-{
-  "channelId": "ch_abc123",
-  "nonce": 42,
-  "balances": {
-    "user": "0.095 ETH",
-    "agent": "0.005 ETH"
-  },
-  "signature": "0x..."
-}
-```
-
-### 3. Settlement
-```typescript
-// Final on-chain settlement
-POST /api/payments/settle
-{
-  "channelId": "ch_abc123"
-}
-
-// Submits final state to blockchain
-// Distributes funds according to last signed state
-```
-
----
-
-## Tech Stack
-
-| Layer | Technology | Purpose |
-|-------|------------|---------|
-| **Frontend** | React, TypeScript, Vite | User interface |
-| **Wallet** | RainbowKit, Wagmi, ethers.js | Web3 connectivity |
-| **Backend** | Node.js, Express, TypeScript | API & orchestration |
-| **Database** | PostgreSQL (Neon) | Persistent storage |
-| **AI/ML** | Python, LangChain, OpenAI | Agent intelligence |
-| **L2 Network** | Base Sepolia | Low-cost settlement |
-| **Payments** | Yellow Network State Channels | Micropayments |
-
----
-
-## Key Metrics
-
-| Metric | Value |
-|--------|-------|
-| Gas Savings | 95-99% vs on-chain |
-| Transaction Speed | < 100ms (off-chain) |
-| Throughput | 1000+ TPS per channel |
-| Settlement Time | ~2 seconds (L2) |
-
----
-
-## Getting Started
-
-### Prerequisites
-- Node.js v18+
-- Python 3.10+
-- PostgreSQL database
-- MetaMask wallet with Base Sepolia testnet
-
-### Backend Setup
 ```bash
-cd backend
-npm install
-cp .env.example .env
-npm run dev
+anvil                                   # terminal 1: prints 10 funded test accounts and their keys
+cd contracts && forge test              # 25 tests
+PAYEE_ADDRESS=0x70997970C51812dc3A010C7d01b50e0d17dc79C8 \
+KEEPER_ADDRESS=0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC \
+forge script script/Deploy.s.sol --rpc-url anvil --broadcast \
+  --unlocked --sender 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266
 ```
 
-### Frontend Setup
-```bash
-cd frontend
-npm install
-npm run dev
-```
+The payee and keeper are Anvil test accounts #1 and #2. On a fresh Anvil the contract lands at
+`0x5FbDB2315678afecb367f032d93F642f64180aa3`.
 
-### Agents Setup
+**2. Agents**
+
 ```bash
 cd agents
+python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
-python -m uvicorn main:app --reload
+cp .env.example .env                                 # optional: GOOGLE_API_KEY
+python agent_server.py                               # 127.0.0.1:5001
 ```
 
----
+**3. Backend**
 
-## Project Structure
-
-```
-rogue-capital/
-+-- frontend/          # React frontend application
-+-- backend/           # Node.js backend services
-+-- agents/            # Python AI agents
-+-- core/              # Shared Python utilities (wallet signing)
-+-- docs/              # API reference & documentation
+```bash
+cd backend && npm install && cp .env.example .env
 ```
 
----
+In `backend/.env`, for Anvil:
 
-## License
+```
+CHAIN_ID=31337
+CHAIN_NAME=Anvil
+RPC_URL=http://127.0.0.1:8545
+PUBLIC_RPC_URL=http://127.0.0.1:8545
+EXPLORER_URL=
+CHANNEL_CONTRACT_ADDRESS=0x5FbDB2315678afecb367f032d93F642f64180aa3
+PLATFORM_WALLET=0x70997970C51812dc3A010C7d01b50e0d17dc79C8
+KEEPER_PRIVATE_KEY=<private key of Anvil account #2, from the anvil output>
+DEMO_MODE=true
+```
 
-MIT License
+```bash
+npm run dev                             # http://localhost:5000
+npx tsx scripts/e2e-anvil.ts            # optional: full paid flow without a browser (15 checks)
+```
+
+**4. Frontend**
+
+```bash
+cd frontend && npm install && cp .env.example .env && npm run dev   # http://localhost:5173
+```
+
+In MetaMask, import one of Anvil's test accounts (not #1 or #2). When you connect, the site asks MetaMask to add and
+switch to the Anvil network. Then: Wallet → Open Channel → run tasks (signature prompts only) → Sign & Close.
+
+**Gas benchmark:** with Anvil running, run `cd backend && npx tsx scripts/benchmark.ts`. Results go to `benchmarks/`
+and `frontend/src/data/benchmark.json`.
+
+## Deployment
+
+See [docs/DEPLOY.md](docs/DEPLOY.md): deploy the contract to Base Sepolia, then Neon → Render → Vercel. It lists
+every dashboard setting and how to re-run the benchmark on Base Sepolia.
+
+## Documentation
+
+- [docs/api-reference.md](docs/api-reference.md): every endpoint, with request and response shapes
+- [docs/core.md](docs/core.md): architecture, contract invariants, verification, limits
+- [frontend/API_INTEGRATION.md](frontend/API_INTEGRATION.md): how the UI signs and pays
+- [benchmarks/results.md](benchmarks/results.md): measured gas
+
+## Future work
+
+- **Per-agent payouts.** Today the platform is the single payee, and the per-agent revenue split is computed but not
+  paid. A multi-payee voucher (or platform payouts) would pay agent operators directly.
+- **Stablecoin channels.** ERC-20 (USDC) deposits instead of ETH, so prices don't move with ETH.
+- **An always-on keeper.** On the free tier, the keeper's pre-expiry close only runs while the instance is awake.
+- **Audit and key management.** The contract is unaudited, and the keeper key is an environment variable (testnet only).
+
+## History
+
+The HackMoney version used Yellow Network's Nitrolite SDK, but only to exchange messages with Yellow's sandbox; balances
+were tracked off-chain and nothing settled on-chain. That integration was removed and replaced with the
+`PaymentChannel` contract above. Other changes since the hackathon:
+
+- Settlement is signed by the user's wallet. Server-side signing and every `private_key` request field are gone.
+- Admin-protected agent registration.
+- An SSRF-guarded scraper.
+- Labeled demo fallbacks instead of silent mocks.
+- A single Docker deployment.
