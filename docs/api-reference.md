@@ -1,619 +1,311 @@
-# AgentSwarm Backend API Reference
+# API reference
 
-**Base URL:** `http://localhost:5000`  
-**Database:** Neon Serverless PostgreSQL (optional)
+Base URL: `http://localhost:5000` locally, your Render URL in production.
+All responses are JSON: `{ "success": true, "data": ... }` or `{ "success": false, "error": "..." }`.
+Amounts on channels and vouchers are **wei as decimal strings**. Agent list prices are USD numbers,
+converted at `WEI_PER_USD` (default `1e15` wei = 0.001 ETH per $1).
+
+Browser access is limited to `CORS_ORIGINS`. Rate limits are per IP: workflow 10/min, quote 30/min, uploads 5/min.
+
+| Area | Endpoint |
+|---|---|
+| Health | `GET /health` |
+| Agents | `GET /api/agents`, `GET /api/agents/:wallet`, admin: `POST /api/agents/register`, `PATCH /api/agents/:wallet/reputation`, `DELETE /api/agents/:wallet` |
+| Workflows | `POST /api/orchestrator/quote`, `POST /api/orchestrator/workflow`, `GET /api/orchestrator/pricing/:serviceType` |
+| Wallet and channels | `GET /api/wallet/platform-config`, `POST /api/wallet/connect`, `GET /api/wallet/:address/balance`, `GET /api/wallet/:address/channels`, `POST /api/wallet/:address/fund-channel` |
+| Payments | `GET /api/payments/channel/:channelId`, `GET /api/payments/channel/:channelId/transactions`, `POST /api/payments/settle`, `POST /api/payments/settle/confirm` |
+| Analytics | `GET /api/analytics/savings`, `GET /api/analytics/transactions` |
+| Files | `POST /api/files/upload` |
 
 ---
 
-## Health Check
+## Health
 
 ### `GET /health`
 
-Check if the server is running.
-
-**Response:**
 ```json
-{
-  "status": "ok",
-  "timestamp": "2026-02-04T05:30:00.000Z"
-}
+{ "status": "ok", "timestamp": "2026-12-20T10:00:00.000Z" }
 ```
-
----
 
 ## Agents
 
-### `POST /api/agents/register`
+The registry is seeded on boot with the four agents the Python server implements
+(`translation` $0.05, `summarizer` $0.03, `scraper` $0.02, `pdf_loader` $0.01).
+Agent wallets are identifiers for routing and reputation; unless `SEED_AGENT_WALLETS` is set they are deterministic
+placeholder addresses. Payments go to the platform (the contract payee), not to agent wallets.
 
-Register a new AI agent. Automatically generates wallet and starts with reputation 500.
+### `GET /api/agents?service_type=scraper`
 
-**Request Body:**
-```json
-{
-  "services": [
-    {
-      "type": "translation",
-      "description": "Translate text between languages",
-      "inputSchema": { "text": "string", "target_lang": "string" },
-      "outputSchema": { "translated": "string" }
-    }
-  ],
-  "pricing": [
-    {
-      "serviceType": "translation",
-      "priceUsdc": 0.05,
-      "unit": "per 100 words"
-    }
-  ]
-}
-```
+Lists active agents, optionally filtered by service type.
 
-**Response:**
 ```json
 {
   "success": true,
-  "data": {
-    "id": "0x1234...",
-    "wallet": "0xAgentWalletAddress",
-    "privateKey": "0x...",
-    "services": [...],
-    "pricing": [...],
+  "data": [{
+    "wallet": "0x...",
+    "services": [{ "type": "scraper", "description": "..." }],
+    "pricing": [{ "serviceType": "scraper", "priceUsdc": 0.02 }],
     "reputation": 500,
-    "active": true,
-    "createdAt": "2026-02-04T05:30:00.000Z"
-  }
+    "active": true
+  }]
 }
 ```
-
-> **Important**: Store the `privateKey` securely. It's only returned once.
-
----
-
-### `GET /api/agents`
-
-List all active agents. Optionally filter by service type.
-
-**Query Parameters:**
-| Param | Type | Description |
-|-------|------|-------------|
-| `service_type` | string | Filter by: `translation`, `image_gen`, `scraper`, `summarizer` |
-
-**Example:** `GET /api/agents?service_type=translation`
-
-**Response:**
-```json
-{
-  "success": true,
-  "data": [
-    {
-      "id": "0x1234...",
-      "wallet": "0xAgentAddress",
-      "services": [...],
-      "pricing": [...],
-      "reputation": 750,
-      "active": true
-    }
-  ]
-}
-```
-
----
 
 ### `GET /api/agents/:wallet`
 
-Get a specific agent by wallet address.
+One agent, or 404.
 
-**Response:**
+### Admin routes
+
+Require `Authorization: Bearer <ADMIN_TOKEN>`; they return 503 when `ADMIN_TOKEN` is unset and 401 for a wrong token.
+No route returns or accepts a private key.
+
+| Route | Body | Notes |
+|---|---|---|
+| `POST /api/agents/register` | `{ "wallet": "0x...", "services": [...], "pricing": [{ "serviceType", "priceUsdc" }] }` | `wallet` is a payout/identity address. Prices below the service's floor are rejected; duplicates are rejected. |
+| `PATCH /api/agents/:wallet/reputation` | `{ "delta": 10 }` | |
+| `DELETE /api/agents/:wallet` | none | Deactivates the agent. |
+
+## Workflows
+
+A workflow is 1–5 steps. Each step names a `serviceType`, and optionally an `agentWallet` to pin a specific agent;
+otherwise the cheapest agent wins, then the highest reputation. Step 1 gets `input`; each later step gets the
+previous step's output.
+
+### `POST /api/orchestrator/quote`
+
+Prices a workflow against the payer's channel and returns the EIP-712 voucher to sign.
+
+```json
+{
+  "userWallet": "0xUser",
+  "channelId": "0x<bytes32>",
+  "steps": [{ "serviceType": "scraper", "input": { "url": "https://example.com" } }]
+}
+```
+
+Response:
+
 ```json
 {
   "success": true,
   "data": {
-    "id": "0x1234...",
-    "wallet": "0xAgentAddress",
-    "services": [...],
-    "pricing": [...],
-    "reputation": 750,
-    "active": true
+    "previousAmount": "20000000000000",
+    "amount": "20000000000000",
+    "cumulativeAmount": "40000000000000",
+    "steps": [{ "serviceType": "scraper", "agentWallet": "0x...", "priceUsd": 0.02, "priceWei": "20000000000000" }],
+    "typedData": {
+      "domain": { "name": "RogueCapitalPaymentChannel", "version": "1", "chainId": 84532, "verifyingContract": "0xContract" },
+      "types": { "Voucher": [{ "name": "channelId", "type": "bytes32" }, { "name": "cumulativeAmount", "type": "uint256" }] },
+      "primaryType": "Voucher",
+      "message": { "channelId": "0x...", "cumulativeAmount": "40000000000000" }
+    }
   }
 }
 ```
 
----
-
-### `POST /api/agents/:wallet/execute`
-
-Execute a service on an agent (for testing).
-
-**Request Body:**
-```json
-{
-  "service_type": "translation",
-  "input": {
-    "text": "Hello world",
-    "target_lang": "es"
-  }
-}
-```
-
-**Response:**
-```json
-{
-  "success": true,
-  "data": {
-    "success": true,
-    "output": {
-      "translated": "[Translated] Hello world",
-      "language": "es"
-    },
-    "cost": 0.05,
-    "duration": 45
-  }
-}
-```
-
----
-
-### `PATCH /api/agents/:wallet/reputation`
-
-Update agent reputation (admin use).
-
-**Request Body:**
-```json
-{
-  "delta": 10
-}
-```
-
----
-
-## Orchestrator (Multi-Agent Workflows)
+Errors (400): channel not found or not open, not your channel, channel expires within 5 minutes, or
+`cumulativeAmount` would exceed the deposit.
 
 ### `POST /api/orchestrator/workflow`
 
-Execute a multi-step workflow with automatic agent selection and payment routing.
+Runs a workflow paid by a signed voucher.
 
-**Request Body:**
 ```json
 {
-  "orchestratorWallet": "0xOrchestratorAddress",
-  "steps": [
-    {
-      "serviceType": "scraper",
-      "input": { "url": "https://example.com/news" }
-    },
-    {
-      "serviceType": "summarizer"
-    },
-    {
-      "serviceType": "translation",
-      "agentWallet": "0xSpecificAgent"
-    }
-  ],
-  "channelId": "optional-channel-id"
+  "userWallet": "0xUser",
+  "channelId": "0x<bytes32>",
+  "steps": [{ "serviceType": "scraper", "input": { "url": "https://example.com" } }],
+  "voucher": { "cumulativeAmount": "40000000000000", "signature": "0x<65-byte EIP-712 signature>" }
 }
 ```
 
-**How it works:**
-1. Orchestrator pays for all steps
-2. Each step's output becomes next step's input (chaining)
-3. Agents auto-selected by lowest price + best reputation
-4. Payments logged to database
-5. Agent reputations updated on success (+10 per job)
+Order of operations:
 
-**Response:**
+1. **Before any agent runs**, the voucher is checked:
+   - it is signed by the channel's payer (EIP-712 over this chain and contract, low-s);
+   - `cumulativeAmount` equals what has already been committed plus this workflow's price, exactly;
+   - it is within the deposit;
+   - the channel is open and not about to expire.
+2. Only one paid run per channel at a time; a concurrent request gets an error.
+3. The steps run.
+4. The voucher is **committed only if every step succeeds with a real result**. If a step fails, or a step used a
+   demo fallback, the voucher is discarded and the run is free.
+
+The HTTP status is 200 in both cases; check `data.success`:
+
 ```json
 {
   "success": true,
   "data": {
     "success": true,
-    "steps": [
-      {
-        "step": 1,
-        "serviceType": "scraper",
-        "agentWallet": "0xAgent1",
-        "input": { "url": "..." },
-        "output": { "data": {...} },
-        "cost": 0.02,
-        "duration": 150,
-        "paymentTxId": "0xTx1"
-      },
-      {
-        "step": 2,
-        "serviceType": "summarizer",
-        "agentWallet": "0xAgent2",
-        "input": { "data": {...} },
-        "output": { "summary": "..." },
-        "cost": 0.03,
-        "duration": 200,
-        "paymentTxId": "0xTx2"
-      },
-      {
-        "step": 3,
-        "serviceType": "translation",
-        "agentWallet": "0xSpecificAgent",
-        "input": { "summary": "..." },
-        "output": { "translated": "..." },
-        "cost": 0.05,
-        "duration": 120,
-        "paymentTxId": "0xTx3"
-      }
-    ],
-    "totalCost": 0.10,
-    "totalDuration": 470
+    "charged": true,
+    "steps": [{
+      "step": 1, "serviceType": "scraper", "agentWallet": "0x...",
+      "input": { "url": "https://example.com" }, "output": { "title": "Example Domain", "...": "..." },
+      "cost": 0.02, "duration": 812, "outputSizeBytes": 1543,
+      "demo": false
+    }],
+    "totalCost": 0.02,
+    "totalDuration": 815,
+    "channel": { "channelId": "0x...", "deposit": "1000000000000000", "balanceA": "960000000000000", "balanceB": "40000000000000", "nonce": 2, "status": "open", "...": "..." },
+    "settlement": { "autoSettled": false, "channelId": "0x...", "status": "open" },
+    "revenueDistribution": { "participants": [{ "wallet": "0x...", "share": 1, "payment": 0.02 }] }
   }
 }
 ```
 
----
+`revenueDistribution` is a contribution-weighted split of the run's list price, computed for display and logging.
+It is not paid out on-chain (see Future Work in the README).
+
+A failed run returns `{ "success": true, "data": { "success": false, "error": "...", "totalCost": 0, "steps": [...] } }`.
+
+**Demo mode:** with `DEMO_MODE=true`, if Gemini fails or is out of quota, `summarizer` returns an extractive summary
+(its first sentences) and `translation` returns a fixed, hand-written sample. The step is marked `"demo": true` with a
+`demoReason`, `charged` is `false`, and the UI shows a badge. Other failures are always errors.
 
 ### `GET /api/orchestrator/pricing/:serviceType`
 
-Compare pricing for a service across all available agents.
-
-**Example:** `GET /api/orchestrator/pricing/translation`
-
-**Response:**
 ```json
-{
-  "success": true,
-  "data": [
-    {
-      "wallet": "0xAgent1",
-      "price": 0.03,
-      "reputation": 650,
-      "active": true
-    },
-    {
-      "wallet": "0xAgent2",
-      "price": 0.05,
-      "reputation": 500,
-      "active": true
-    }
-  ]
-}
+{ "success": true, "data": [{ "wallet": "0x...", "price": 0.02, "reputation": 510, "active": true }] }
 ```
 
-Results sorted by price (ascending), then reputation (descending).
+## Wallet and channels
 
----
+### `GET /api/wallet/platform-config`
 
-## Payments (Yellow State Channels)
+The chain and contract the frontend should use.
 
-### `POST /api/payments/channel/open`
-
-Open a payment channel between two agents via Yellow Network.
-
-**Request Body:**
-```json
-{
-  "agent_a": "0xAgentAAddress",
-  "agent_b": "0xAgentBAddress",
-  "balance_a": "1000000",
-  "balance_b": "1000000"
-}
-```
-
-> **Note:** Balances are in micro-USDC (6 decimals). `1000000` = 1 USDC.
-
-**Response:**
 ```json
 {
   "success": true,
   "data": {
-    "channel_id": "0xChannelId",
-    "session_id": "0xSessionId"
+    "platformWallet": "0xPayee",
+    "chainId": 84532,
+    "chainName": "Base Sepolia",
+    "rpcUrl": "https://sepolia.base.org",
+    "explorer": "https://sepolia.basescan.org",
+    "channelContract": "0xContract",
+    "channelDurationSeconds": 86400,
+    "paymentsEnabled": true
   }
 }
 ```
 
----
+### `POST /api/wallet/connect`
 
-### `POST /api/payments/transfer`
+Verifies wallet ownership from a `personal_sign` signature. Body: `{ "address", "message", "signature" }`.
+Returns the address and its ETH balance.
 
-Send an instant payment through the channel (0 gas, off-chain).  
-**Automatically logged to Neon database if configured.**
+### `GET /api/wallet/:address/balance`
 
-**Request Body:**
-```json
-{
-  "channel_id": "0xChannelId",
-  "from": "0xSenderAddress",
-  "to": "0xRecipientAddress",
-  "amount": "50000"
-}
-```
+`{ "eth": "0.0123", "ethWei": "12300000000000000" }`: native balance on the configured chain.
 
-> **Note:** Amount in micro-USDC. `50000` = $0.05 USDC.
+### `GET /api/wallet/:address/channels`
 
-**Response:**
 ```json
 {
   "success": true,
   "data": {
-    "new_state": {
-      "channelId": "0xChannelId",
-      "nonce": 1,
-      "balances": {
-        "0xAgentA": 950000,
-        "0xAgentB": 1050000
-      },
-      "timestamp": 1706952600000
-    },
-    "transaction": {
-      "id": "0xTxId",
-      "channelId": "0xChannelId",
-      "from": "0xSenderAddress",
-      "to": "0xRecipientAddress",
-      "amount": 50000,
-      "stateNonce": 1,
-      "createdAt": "2026-02-04T05:30:00.000Z"
-    },
-    "gas_cost": 0
+    "address": "0xUser",
+    "count": 1,
+    "channels": [{
+      "channelId": "0x...", "partnerAddress": "0xPayee",
+      "deposit": "1000000000000000", "balance": "960000000000000", "spent": "40000000000000",
+      "status": "open", "expiresAt": "2026-12-21T10:00:00.000Z"
+    }]
   }
 }
 ```
 
----
+### `POST /api/wallet/:address/fund-channel`
+
+Registers a channel the user opened on-chain with `PaymentChannel.open(duration)`. Body: `{ "txHash": "0x..." }`.
+
+The backend waits up to about 60 s for the receipt, then requires:
+
+- the `ChannelOpened` event comes from the configured contract;
+- the event's payer is `:address`;
+- the contract's own state agrees (payer matches, channel not closed).
+
+The call is idempotent: registering the same transaction again returns the same channel.
+Returns the `PaymentChannel` (see below).
+
+## Payments
+
+`PaymentChannel` shape:
+
+```json
+{
+  "channelId": "0x<bytes32>",
+  "agentA": "0xPayer",
+  "agentB": "0xPayee",
+  "deposit": "1000000000000000",
+  "balanceA": "960000000000000",
+  "balanceB": "40000000000000",
+  "nonce": 2,
+  "status": "open",
+  "expiresAt": "2026-12-21T10:00:00.000Z",
+  "openTxHash": "0x...",
+  "settleTxHash": "0x...",
+  "createdAt": "...",
+  "updatedAt": "..."
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `balanceA` | refundable to the payer if the channel closes now |
+| `balanceB` | spent: the latest committed voucher |
+| `nonce` | number of committed vouchers |
+| `status` | `open`, `closing`, `settled` (closed by the keeper) or `reclaimed` (payer reclaimed after expiry) |
+| `settleTxHash` | the keeper's close transaction |
 
 ### `GET /api/payments/channel/:channelId`
 
-Get channel state.
+The channel, or 404.
 
-**Response:**
+### `GET /api/payments/channel/:channelId/transactions?limit=50&offset=0`
+
+Paid steps on this channel, newest first: `{ id, channelId, from, to, amount (wei), serviceType, stateNonce, createdAt }`.
+`to` is the agent that did the work. These are off-chain records; no transaction was sent for them.
+
+### Closing: `POST /api/payments/settle`, then `POST /api/payments/settle/confirm`
+
+1. `POST /api/payments/settle` with `{ "channel_id" }` returns `{ requires_signing: true, channel_id, payer, message }`.
+   The message states the amount to pay and the amount to refund.
+2. The payer signs the message with `personal_sign` (no gas).
+3. `POST /api/payments/settle/confirm` with `{ "channel_id", "signature" }`. The backend checks the signature
+   comes from the payer. The keeper then calls `close(channelId, latestCumulativeAmount, latestVoucherSignature)` on-chain;
+   the contract pays the payee that amount and refunds the rest to the payer.
+
+The confirm response:
+
 ```json
-{
-  "success": true,
-  "data": {
-    "channelId": "0xChannelId",
-    "agentA": "0xAgentA",
-    "agentB": "0xAgentB",
-    "balanceA": 950000,
-    "balanceB": 1050000,
-    "nonce": 1,
-    "status": "open",
-    "openTxHash": "0xSessionId",
-    "createdAt": "2026-02-04T05:30:00.000Z",
-    "updatedAt": "2026-02-04T05:31:00.000Z"
-  }
-}
+{ "success": true, "data": { "channel_id": "0x...", "status": "settled", "nonce": 2, "close_tx_hash": "0x...", "final_balances": { "0xPayer": "960000000000000", "0xPayee": "40000000000000" } } }
 ```
 
----
-
-### `POST /api/payments/settle`
-
-Settle the channel on-chain (batch all transactions).
-
-**Request Body:**
-```json
-{
-  "channel_id": "0xChannelId"
-}
-```
-
-**Response:**
-```json
-{
-  "success": true,
-  "data": {
-    "tx_hash": "yellow-settle-1706952600000",
-    "final_state": {
-      "channelId": "0xChannelId",
-      "nonce": 10,
-      "balances": {
-        "0xAgentA": 500000,
-        "0xAgentB": 1500000
-      },
-      "timestamp": 1706952600000
-    }
-  }
-}
-```
-
----
+If the channel expires first, the payer calls `reclaim(channelId)` on the contract directly (the frontend shows a button).
+The backend notices on its next check and marks the channel `reclaimed`.
 
 ## Analytics
 
 ### `GET /api/analytics/savings`
 
-Get gas savings metrics (Yellow vs on-chain).
-
-**Response:**
-```json
-{
-  "success": true,
-  "data": {
-    "totalTransactions": 127,
-    "onChainCostUsd": 635.00,
-    "yellowCostUsd": 0.10,
-    "savingsUsd": 634.90,
-    "savingsPercent": 99.98,
-    "lastUpdated": "2026-02-04T05:30:00.000Z"
-  }
-}
-```
-
----
-
-### `GET /api/analytics/transactions`
-
-Get transaction history from Neon database (if enabled).
-
-**Query Parameters:**
-| Param | Type | Default | Description |
-|-------|------|---------|-------------|
-| `limit` | number | 50 | Max transactions to return |
-| `offset` | number | 0 | Pagination offset |
-
-**Example:** `GET /api/analytics/transactions?limit=10&offset=0`
-
-**Response:**
-```json
-{
-  "success": true,
-  "data": [
-    {
-      "id": "0xTxId",
-      "fromWallet": "0xSender",
-      "toWallet": "0xRecipient",
-      "amount": 0.05,
-      "serviceType": "translation",
-      "channelId": "0xChannelId",
-      "gasCost": 0,
-      "status": "completed",
-      "createdAt": "2026-02-04T05:30:00.000Z"
-    }
-  ]
-}
-```
-
----
-
-## Database Configuration
-
-### Neon Serverless (Recommended)
-
-Set in `.env`:
-```env
-DATABASE_URL=postgresql://user:password@host/database?sslmode=require
-```
-
-Tables auto-created on startup:
-- `agents` - Agent registry
-- `transactions` - Payment history
-- `workflows` - Workflow execution logs
-- `workflow_steps` - Detailed step logs
-- `payment_channels` - Channel states
-
-### Without Database
-
-Works in-memory mode. All data lost on restart. Logs shown in console only.
-
----
-
-## Service Types
-
-| Type | Typical Price | Unit | Description |
-|------|---------------|------|-------------|
-| `translation` | $0.05 | per 100 words | Translate text |
-| `image_gen` | $0.10 | per image | Generate images |
-| `summarizer` | $0.03 | per 500 words | Summarize text |
-| `scraper` | $0.02 | per page | Scrape web pages |
-
-Agents can set their own pricing.
-
----
-
-## Error Response Format
-
-All errors follow this format:
+Usage counts only. Gas comparisons come from the measured benchmark in `benchmarks/`.
 
 ```json
-{
-  "success": false,
-  "error": "Error message description"
-}
+{ "success": true, "data": { "totalTransactions": 12, "channels": 3, "closedChannels": 1, "lastUpdated": "..." } }
 ```
 
-**Common HTTP Status Codes:**
-- `200` - Success
-- `201` - Created
-- `400` - Bad Request (validation error)
-- `404` - Not Found
-- `500` - Server Error
+### `GET /api/analytics/transactions?limit=50&offset=0`
 
----
+Paid steps across all channels, newest first (same shape as the channel transactions above).
 
-## Complete Workflow Example
+## Files
 
-### Scenario: News Translation Pipeline
+### `POST /api/files/upload`
 
-```javascript
-// 1. Register agents
-const scraper = await fetch('http://localhost:5000/api/agents/register', {
-  method: 'POST',
-  headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({
-    services: [{ type: 'scraper', description: 'Web scraper' }],
-    pricing: [{ serviceType: 'scraper', priceUsdc: 0.02 }]
-  })
-}).then(r => r.json());
-
-const summarizer = await fetch('http://localhost:5000/api/agents/register', {
-  method: 'POST',
-  headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({
-    services: [{ type: 'summarizer', description: 'Text summarizer' }],
-    pricing: [{ serviceType: 'summarizer', priceUsdc: 0.03 }]
-  })
-}).then(r => r.json());
-
-const translator = await fetch('http://localhost:5000/api/agents/register', {
-  method: 'POST',
-  headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({
-    services: [{ type: 'translation', description: 'Translator' }],
-    pricing: [{ serviceType: 'translation', priceUsdc: 0.05 }]
-  })
-}).then(r => r.json());
-
-// 2. Create orchestrator
-const orchestrator = await fetch('http://localhost:5000/api/agents/register', {
-  method: 'POST',
-  headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({
-    services: [{ type: 'orchestrator', description: 'Workflow manager' }],
-    pricing: [{ serviceType: 'orchestrator', priceUsdc: 0 }]
-  })
-}).then(r => r.json());
-
-// 3. Execute workflow: Scrape → Summarize → Translate
-const workflow = await fetch('http://localhost:5000/api/orchestrator/workflow', {
-  method: 'POST',
-  headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({
-    orchestratorWallet: orchestrator.data.wallet,
-    steps: [
-      { serviceType: 'scraper', input: { url: 'https://news.ycombinator.com' } },
-      { serviceType: 'summarizer' },
-      { serviceType: 'translation' }
-    ]
-  })
-}).then(r => r.json());
-
-console.log(`Workflow completed!`);
-console.log(`Total cost: $${workflow.data.totalCost}`);
-console.log(`Steps: ${workflow.data.steps.length}`);
-console.log(`Gas cost: $0 (all Yellow off-chain)`);
-
-// 4. Check total savings
-const savings = await fetch('http://localhost:5000/api/analytics/savings')
-  .then(r => r.json());
-  
-console.log(`Total saved: $${savings.data.savingsUsd} (${savings.data.savingsPercent}%)`);
-```
-
-**Expected Output:**
-```
-Workflow completed!
-Total cost: $0.10
-Steps: 3
-Gas cost: $0 (all Yellow off-chain)
-Total saved: $14.90 (99.3%)
-```
-
-**vs Traditional On-Chain:**
-- Gas per tx: ~$5
-- 3 transactions = $15
-- **Yellow = $0 gas**
-
----
-
-## Next Steps
-
-- See `day2-testing-guide.md` for manual testing
-- See `neon-database-setup.md` for database details
-- Frontend integration: Use these endpoints in React/Vue/etc
-- AI Integration: Connect real LangChain agents (DEV 2)
-
-**Backend is production-ready for hackathon!**
+Multipart form with one field, `file`: a PDF up to 10 MB. Needs `DATABASE_URL`, because the file is stored in Postgres
+(returns 503 otherwise). Returns `{ id, filename, size }`. To process it, pass `{ "fileId": "<id>" }` as the input
+of a `pdf_loader` step.

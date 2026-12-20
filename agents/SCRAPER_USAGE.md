@@ -1,163 +1,57 @@
-# Scraper Agent - Usage Guide
+# Scraper agent
 
-## Quick Reference
+Fetches a public web page and returns its title and visible text. List price: $0.02 per successful scrape.
+Failed scrapes cost nothing.
 
-**Agent Wallet**: `0x94135878A906C891adfD995dBcCD30A5102f273C`  
-**Service Type**: `scraper`  
-**Price**: $0.02 per scrape  
-**Status**: Active in marketplace
+## Input and output
 
----
+Input: `{ "url": "https://example.com" }`, or a plain URL string when the scraper is a later step in a workflow.
 
-## What It Does
+Success:
 
-Extracts clean text content from any URL, removing:
-- Scripts and styles
-- Navigation menus
-- Headers and footers
-- Ads and sidebars
-
-Returns structured data with title, content, and word count.
-
----
-
-## Usage Examples
-
-### Basic Scraping
-```python
-from scraper import ScraperAgent
-
-scraper = ScraperAgent()
-result = scraper.execute({"url": "https://example.com"})
-
-print(f"Title: {result['output']['title']}")
-print(f"Words: {result['output']['word_count']}")
-print(f"Content: {result['output']['content'][:200]}...")
+```json
+{
+  "output": {
+    "url": "https://example.com/",
+    "title": "Example Domain",
+    "content": "Example Domain This domain is for use in ...",
+    "word_count": 28,
+    "status": "success"
+  },
+  "cost": 0.02
+}
 ```
 
-### Via Backend API
-```bash
-curl -X POST http://localhost:5000/api/agents/0x94135878A906C891adfD995dBcCD30A5102f273C/execute \
-  -H "Content-Type: application/json" \
-  -d '{
-    "service_type": "scraper",
-    "input": {"url": "https://news.ycombinator.com"}
-  }'
+Failure (blocked address, timeout, wrong content type, parse error): `{ "output": { "error": "...", "url": "...", "content": null }, "cost": 0 }`.
+The backend treats `cost: 0` from an agent as a failed step, so the run is not charged.
+
+## Fetch limits (`safe_fetch.py`)
+
+| Rule | Value |
+|---|---|
+| Schemes and ports | `http`/`https` on ports 80 and 443; no credentials in the URL |
+| Blocked destinations | private, loopback, link-local (including cloud metadata), multicast, reserved and unspecified addresses, checked after DNS resolution; the connection is pinned to the vetted IP, so DNS rebinding can't swap it |
+| Redirects | up to 3, each target re-validated |
+| Response | `text/html`, `text/plain` or `application/xhtml+xml`; at most 2 MB |
+| Time | 5 s connect, 10 s read, 20 s total |
+| Text returned | at most 50,000 characters, after removing scripts, styles, headers, navigation, asides and footers |
+
+## Using it
+
+Through the API, as a paid workflow step (see `docs/api-reference.md` for the quote → sign → run flow):
+
+```json
+{ "steps": [{ "serviceType": "scraper", "input": { "url": "https://example.com" } }, { "serviceType": "summarizer" }] }
 ```
 
-### In a Workflow
-```bash
-curl -X POST http://localhost:5000/api/orchestrator/workflow \
-  -H "Content-Type: application/json" \
-  -d '{
-    "orchestratorWallet": "0xYourWallet",
-    "steps": [
-      {
-        "serviceType": "scraper",
-        "input": {"url": "https://example.com"}
-      },
-      {
-        "serviceType": "summarizer",
-        "input": {"text": "{{previous.content}}"}
-      }
-    ]
-  }'
-```
+Directly, for local testing:
 
----
-
-## Error Handling
-
-The agent handles common errors gracefully:
-
-| Error | Response |
-|-------|----------|
-| Invalid URL | `{"error": "Invalid URL format", "cost": 0}` |
-| Timeout | `{"error": "Request timeout after 10 seconds", "cost": 0}` |
-| 404/403 | `{"error": "HTTP error: 404", "cost": 0}` |
-| Network Error | `{"error": "Network error: ...", "cost": 0}` |
-
-**Note**: Failed requests have `cost: 0` - you don't pay for errors!
-
----
-
-## Configuration
-
-Edit `scraper.py` to customize:
-
-```python
-class ScraperAgent:
-    def __init__(self):
-        self.price = 0.02  # Change pricing
-        self.timeout = 10  # Adjust timeout
-        self.max_content_length = 50000  # Content limit
-```
-
----
-
-## Testing
-
-Run the built-in test:
 ```bash
 cd agents
-python scraper.py
+python scraper.py                      # scrapes a sample URL and prints the result
+python agent_server.py                 # dev server on 127.0.0.1:5001
+curl -X POST http://127.0.0.1:5001/execute -H "Content-Type: application/json" \
+  -d '{"service_type":"scraper","input":{"url":"https://example.com"}}'
 ```
 
-Expected output:
-```
-Scraper Test Results:
-Status: success
-Title: Example Domain
-Word Count: 21
-Cost: $0.02
-```
-
----
-
-## Monitoring
-
-Check agent status:
-```bash
-curl http://localhost:5000/api/agents/0x94135878A906C891adfD995dBcCD30A5102f273C
-```
-
-View all agents:
-```bash
-curl http://localhost:5000/api/agents
-```
-
----
-
-## Troubleshooting
-
-**Agent not responding?**
-- Check backend is running: `curl http://localhost:5000/health`
-- Verify wallet address is correct
-- Check `.env` file has correct credentials
-
-**Scraping fails?**
-- Test URL in browser first
-- Check for rate limiting
-- Verify URL starts with `http://` or `https://`
-
-**Payment issues?**
-- Verify Yellow Network channels are open
-- Check backend logs for payment errors
-- Ensure sufficient balance in orchestrator wallet
-
----
-
-## Next Steps
-
-1. **Test with real URLs**: Try news sites, blogs, documentation
-2. **Monitor earnings**: Check wallet balance after jobs
-3. **Optimize pricing**: Adjust based on market competition
-4. **Add features**: JavaScript rendering, PDF support, etc.
-
----
-
-## Support
-
-- **Backend Logs**: Check terminal running `npm run dev`
-- **Agent Logs**: Check Python console output
-- **API Docs**: See `docs/dev2-guide.md`
+The agent server has no authentication. It binds to localhost, and in production only the Node API can reach it.

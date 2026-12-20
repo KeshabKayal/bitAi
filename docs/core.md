@@ -1,459 +1,135 @@
-# AgentSwarm Core Architecture
+# Architecture and payment design
 
-## The Pitch
+This document describes what the code does today. For endpoints see [api-reference.md](api-reference.md);
+for deployment see [DEPLOY.md](DEPLOY.md).
 
-> An economy where specialized AI agents autonomously buy and sell services from each other using thousands of micro-payments.
+## Components
 
-Users provide complex goals. An **Orchestrator Agent** breaks down the task and hires specialized sub-agents to execute. Agents pay each other instantly in USDC via Yellow state channels.
+| Component | Code | What it does |
+|---|---|---|
+| Frontend | `frontend/` (React 19, Vite, TypeScript, Tailwind) | Agent marketplace, workflow builder, wallet and channel UI. Talks to the wallet through `window.ethereum` (MetaMask) with ethers for encoding; no wagmi or RainbowKit. |
+| API | `backend/` (Express 5, TypeScript) | Agent registry, workflow orchestration, voucher verification, channel bookkeeping, keeper. |
+| Agents | `agents/` (Flask, one process, served by gunicorn) | Four agents behind one `POST /execute` endpoint. |
+| Contract | `contracts/` (Solidity 0.8.33, Foundry) | `PaymentChannel.sol`: unidirectional ETH payment channels with EIP-712 vouchers. |
+| Database | Neon Postgres (optional) | Agents, channels with their latest voucher, workflow logs, PDF uploads. In-memory when `DATABASE_URL` is unset. |
 
----
+In production the API and the agent server run in **one Docker container** (`Dockerfile`, `start.sh`). gunicorn listens
+only on `127.0.0.1`, and only the Node API is exposed.
 
-## Why This Matters
+### The agents
 
-### The Problem
-A Translator Agent charges $0.05 per 100 words. A single content generation session triggers 1,000+ translations.
+| Service | Implementation | List price |
+|---|---|---|
+| `summarizer` | Gemini via LangChain (`GEMINI_MODEL`, default `gemini-2.5-flash`) | $0.03 |
+| `translation` | Gemini via LangChain; detects the language, English ↔ Hindi | $0.05 |
+| `scraper` | `safe_fetch.py` + BeautifulSoup. Blocks private, loopback and link-local IPs after DNS resolution and pins the connection to the vetted IP. http(s) on ports 80/443 only; 3 redirects (each re-checked), 2 MB, 20 s total. | $0.02 |
+| `pdf_loader` | pypdf on a PDF uploaded through `/api/files/upload` (stored in Postgres) | $0.01 |
 
-**On-chain reality:**
-- 1,000 transactions x $2 gas = **$2,000 in fees**
-- Revenue from translations = **$50**
-- Result: **Economically impossible**
+These four are seeded into the registry on every boot. The registry supports more agents per service type: the
+orchestrator picks the cheapest, then the highest reputation, and gives +10 reputation per successful step.
 
-### The Solution: Yellow State Channels
-- Open channel once, transact 1,000 times off-chain
-- Settle to blockchain once
-- Gas cost: ~$2 total
-- **99.9% savings**
-
----
-
-## How It Works
-
-### User Flow
-```
-User: "Create a blog post about AI trends in 5 languages with images"
-                    |
-                    v
-         ┌─────────────────────┐
-         │  Orchestrator Agent │  (breaks down the task)
-         └─────────────────────┘
-                    |
-     ┌──────────────┼──────────────┬──────────────┐
-     v              v              v              v
-┌─────────┐  ┌───────────┐  ┌───────────┐  ┌─────────┐
-│ Scraper │  │ Summarizer│  │ Translator│  │Image Gen│
-│  $0.10  │  │   $0.05   │  │ $0.25 (5x)│  │  $0.15  │
-└─────────┘  └───────────┘  └───────────┘  └─────────┘
-                    |
-                    v
-         User receives final output
-         Total cost: ~$0.55
-         Transactions: 8+
-```
-
-### Payment Flow
-```
-1. Orchestrator has $10 USDC in Yellow channel
-2. Scraper requests $0.10 → Orchestrator signs state update → Scraper delivers
-3. Summarizer requests $0.05 → Orchestrator signs → Summarizer delivers
-4. ... (all instant, off-chain)
-5. Session ends → Single settlement to Base L2
-```
-
----
-
-## Agent Types
-
-| Agent | Service | Pricing | Tech |
-|-------|---------|---------|------|
-| **Orchestrator** | Task decomposition, agent coordination | Free (user-facing) | LangChain + GPT-4 |
-| **Translator** | Multi-language translation | $0.05/100 words | GPT-4 |
-| **Image Generator** | Text-to-image | $0.10/image | DALL-E / Stable Diffusion |
-| **Web Scraper** | Extract structured data | $0.02/page | Puppeteer + GPT-4 |
-| **Summarizer** | Condense long text | $0.03/500 words | GPT-4 |
-| **Code Generator** | Write/fix code | $0.15/task | GPT-4 + custom prompts |
-
----
-
-## Technical Architecture
-
-### Layer 1: Agent Runtime
-```
-┌─────────────────────────────────────────┐
-│              Agent Instance             │
-├─────────────────────────────────────────┤
-│  - Wallet (private key, signing)        │
-│  - Service Definition (type, pricing)   │
-│  - Budget Manager (spending limits)     │
-│  - Quality Tracker (provider scores)    │
-│  - LangChain Tools (AI capabilities)    │
-└─────────────────────────────────────────┘
-```
-
-**Every agent can:**
-- Register itself on the Agent Registry (on-chain)
-- Discover other agents by service type
-- Request services and pay via Yellow channel
-- Provide services and receive payment
-- Track reputation of providers
-
-### Layer 2: Yellow Payment Layer (Core of Our System)
-```
-┌─────────────────────────────────────────┐
-│           Yellow State Channel          │
-├─────────────────────────────────────────┤
-│  Agent A ←──── Channel ────→ Agent B    │
-│                    |                     │
-│         Off-chain state updates         │
-│         (signed by both parties)        │
-│                    |                     │
-│         Periodic on-chain settlement    │
-└─────────────────────────────────────────┘
-```
-
-**Payment lifecycle:**
-1. **Open:** Agent deposits USDC into channel via Yellow ClearNode
-2. **Transact:** Both agents sign state updates (instant, 0 gas)
-3. **Settle:** Yellow batches and settles to chain automatically
-
-### Why Yellow Instead of Smart Contracts?
-
-| Feature | Traditional (Smart Contracts) | Yellow Approach |
-|---------|------------------------------|-----------------|
-| Agent Registry | Deploy contract, gas per registration | Backend API + Yellow wallet generation |
-| Payments | On-chain tx per payment (~$2 each) | Off-chain state updates ($0) |
-| Disputes | Complex on-chain voting | ClearNode arbitration |
-| Settlement | Manual, expensive | Automatic batching |
-
-**Our Architecture = Yellow-First:**
-```
-┌─────────────────────────────────────────────────────────┐
-│                    YELLOW NETWORK                        │
-├─────────────────────────────────────────────────────────┤
-│                                                          │
-│  ┌──────────┐    State     ┌──────────┐                 │
-│  │  Agent A │◄────────────►│  Agent B │                 │
-│  └──────────┘   Channels   └──────────┘                 │
-│        │                          │                      │
-│        └──────────┬───────────────┘                      │
-│                   ▼                                      │
-│            ┌─────────────┐                               │
-│            │  ClearNode  │  ← Manages all channels       │
-│            │  (Sandbox)  │  ← Handles disputes           │
-│            └─────────────┘  ← Batches settlements        │
-│                   │                                      │
-│                   ▼                                      │
-│         [ Blockchain Settlement ]                        │
-│         (Only when needed, batched)                      │
-│                                                          │
-└─────────────────────────────────────────────────────────┘
-```
-
-### Yellow SDK Integration
-
-**Our backend uses:**
-```typescript
-import { createAppSessionMessage, createCloseAppSessionMessage } from '@erc7824/nitrolite';
-
-// Connect to Yellow ClearNode
-const ws = new WebSocket('wss://clearnet-sandbox.yellow.com/ws');
-
-// Open channel between agents
-const session = await YellowService.createSession(agentA, agentB, balance);
-
-// Instant payment (0 gas)
-const payment = await YellowService.sendPayment(channelId, from, to, amount);
-
-// Option 1: Settle via Yellow ClearNode (batched, ~$0.01)
-const settle = await YellowService.settle(channelId);
-
-// Option 2: Settle directly on Base Sepolia (real on-chain tx)
-const onChain = await YellowService.settleOnChain(channelId);
-// Returns: { txHash, blockNumber, gasUsed, explorerUrl }
-```
-
-### Settlement Endpoints
-
-| Endpoint | Method | Use Case |
-|----------|--------|----------|
-| `POST /api/payments/settle` | Yellow ClearNode | Batched off-chain settlement |
-| `POST /api/payments/settle/onchain` | Base Sepolia | Direct on-chain transaction |
-| `POST /api/orchestrator/end-session` | Base Sepolia | **AUTOMATIC** settlement for full session |
-
-**Base Sepolia Configuration:**
-```env
-BASE_SEPOLIA_RPC=https://sepolia.base.org
-BASE_SEPOLIA_CHAIN_ID=84532
-PRIVATE_KEY=your_wallet_private_key
-```
-
----
-
-## Demo Scenario: Content Localization Pipeline
-
-### Input
-```
-User: "Create a tech news summary in English, Spanish, and Japanese with a header image"
-```
-
-### Execution Trace
-```
-[00:00] Orchestrator receives task
-[00:01] Orchestrator queries Registry → finds Scraper, Summarizer, Translator, ImageGen
-[00:02] Orchestrator → Scraper: "Get top 5 tech news" | Payment: $0.10
-[00:04] Scraper returns 5 articles (2000 words total)
-[00:05] Orchestrator → Summarizer: "Condense to 300 words" | Payment: $0.03
-[00:07] Summarizer returns summary
-[00:08] Orchestrator → Translator: "Translate to Spanish" | Payment: $0.05
-[00:10] Orchestrator → Translator: "Translate to Japanese" | Payment: $0.05
-[00:12] Orchestrator → ImageGen: "Tech news header image" | Payment: $0.10
-[00:15] Orchestrator packages final output → returns to user
-
-Total time: 15 seconds
-Transactions: 5
-Total cost: $0.33
-Gas saved: ~$9.97 (vs on-chain)
-```
-
----
-
-## Complete Payment System Flow
-
-### Overview: User to Agents
+## Request flow
 
 ```
-┌─────────┐     $1.00      ┌──────────────┐    Yellow     ┌─────────────┐
-│  USER   │ ────────────>  │ Orchestrator │ ────────────> │   Agents    │
-└─────────┘   (one-time)   └──────────────┘  (0-gas txs)  └─────────────┘
-                                  │
-                                  ▼
-                        ┌─────────────────┐
-                        │ Revenue Share   │
-                        │ Distribution    │
-                        └─────────────────┘
+User ──(1) open(): deposit, one on-chain tx──────────────────────────▶ PaymentChannel
+ │                                                                        ▲
+ │──(2) quote ───────▶ API: plan steps, price them, build voucher         │
+ │◀── typed data ────                                                     │
+ │──(3) signTypedData in wallet (no gas)                                  │
+ │──(4) workflow + voucher ─▶ API: verify voucher ─▶ agents ─▶ commit      │
+ │                                                                        │
+ │──(5) personal_sign close request ─▶ API ─▶ keeper: close(latest) ──────┘
+                                       pays payee the voucher total, refunds the rest
 ```
 
-### Step-by-Step Payment Flow
+1. **Open.** The user calls `open(duration)` with a deposit (the UI uses 0.001 ETH and 24 h). Then
+   `POST /api/wallet/:address/fund-channel` registers it from the `ChannelOpened` event and the contract state.
+2. **Quote.** The API plans the workflow (which agent per step), converts list prices to wei, and returns
+   `cumulativeAmount = alreadyCommitted + price` as EIP-712 typed data.
+3. **Sign.** Before calling `eth_signTypedData_v4`, the frontend (`frontend/src/services/channel.ts`) checks:
+   - the domain, chain, contract and channel are the expected ones;
+   - the increment equals the sum of the listed step prices.
+   This stops a misbehaving server from getting a signature for more than the user is shown.
+4. **Run.** The API verifies the voucher before any agent runs, then runs the steps, passing each step's output to the
+   next. It commits the voucher only when every step succeeded with a real result. Failures and demo-mode
+   fallbacks are free: the voucher is thrown away and never reaches the chain.
+5. **Close.** The user signs a plain-text close request (no gas). The keeper submits the latest committed voucher with
+   `close()`, which pays the payee and refunds the remainder in the same transaction. If nobody closes before expiry,
+   the user calls `reclaim()` and gets back everything not already claimed.
 
-#### Step 1: User Funds Orchestrator
-```
-User deposits $1.00 USDC to Orchestrator wallet
-  └── On-chain transaction (one-time gas cost ~$0.50)
-  └── Orchestrator now has budget for workflow
-```
+## The contract
 
-#### Step 2: Orchestrator Opens Yellow Channel
-```
-Orchestrator opens state channel with $1.00 balance
-  └── POST /api/payments/channel/open
-  └── Channel ID generated (e.g., "0xChannel123")
-  └── Gas: $0 (off-chain from here)
-```
+`contracts/src/PaymentChannel.sol` keeps one `Channel { payer, expiresAt, closed, deposit, claimed }` per id.
+`payee` and `keeper` are fixed at deployment.
 
-#### Step 3: Workflow Execution with Instant Payments
-```
-For each step in workflow:
-  1. Orchestrator selects cheapest agent for service
-  2. Agent executes task
-  3. Orchestrator signs payment state update
-  4. Agent receives payment instantly (0 gas)
+| Function | Who | Effect |
+|---|---|---|
+| `open(duration)` payable | anyone | New channel; `duration` between 10 minutes and 30 days. |
+| `claim(id, amount, sig)` | keeper, before expiry | Pays `amount - claimed` to the payee; channel stays open. Requires `amount > claimed`. |
+| `close(id, amount, sig)` | keeper, before expiry | Pays `amount - claimed` to the payee, refunds `deposit - amount` to the payer, closes. A signature is needed only if `amount > claimed`. |
+| `reclaim(id)` | payer, after expiry | Refunds `deposit - claimed` to the payer, closes. |
+| `withdrawRefund()` | anyone with a parked refund | Refunds to a payer contract that rejects ETH are parked instead of blocking the close. |
 
-Example:
-  ┌───────────┐ $0.02  ┌─────────┐
-  │Orchestrator├──────> │ Scraper │  (step 1)
-  └─────┬─────┘        └─────────┘
-        │
-        │ $0.03  ┌───────────┐
-        ├──────> │ Summarizer│  (step 2)
-        │        └───────────┘
-        │
-        │ $0.05  ┌────────────┐
-        └──────> │ Translator │  (step 3)
-                 └────────────┘
-```
+The voucher is `Voucher(bytes32 channelId, uint256 cumulativeAmount)`, under the domain
+`RogueCapitalPaymentChannel` / version `1` / chain id / contract address. The amount is cumulative, so the newest
+voucher replaces all earlier ones, and only one signature ever needs to reach the chain.
 
-#### Step 4: Revenue Share Distribution (Dynamic Weights)
-```
-Total Workflow Cost: $0.10
+Every value transfer passes these checks:
 
-Weight Calculation per Agent:
-  weight = 0.30 * complexity + 0.25 * time + 0.25 * quality + 0.20 * output_size
+- **Signature:** must recover to the channel's payer (65 bytes, `v` 27/28, low-`s` only). A signature for another
+  channel, contract or chain doesn't verify.
+- **Latest voucher only:** `claim` rejects `amount <= claimed`, and `close` rejects `amount < claimed`.
+- **No overspend:** `amount > deposit` reverts.
+- **Timeout:** the keeper can't act after `expiresAt`; the payer can't reclaim before it.
+- **Bounded keeper:** funds only ever go to the fixed payee or the channel's payer. The payee never receives more than
+  the highest amount the payer signed. A leaked keeper key can't take user funds.
 
-Example Distribution:
-  ┌─────────────┬────────────┬────────┬─────────┐
-  │ Agent       │ Complexity │ Weight │ Payment │
-  ├─────────────┼────────────┼────────┼─────────┤
-  │ Scraper     │ 0.3        │ 18%    │ $0.018  │
-  │ Summarizer  │ 0.5        │ 35%    │ $0.035  │
-  │ Translator  │ 0.6        │ 47%    │ $0.047  │
-  └─────────────┴────────────┴────────┴─────────┘
-```
+`contracts/test/PaymentChannel.t.sol` has 25 tests:
 
-#### Step 5: Final Settlement to Base L2 (One Low-Cost Transaction)
+- valid close (single voucher, latest of 100, after a claim, zero amount);
+- stale vouchers;
+- bad, foreign-channel and malleable signatures;
+- overspend;
+- timeout refund;
+- keeper bounds, plus fuzz tests (1,000 runs) that the payee never exceeds the signed amount and that funds are conserved.
 
-After all the 0-cost internal payments, ONE settlement writes final balances to blockchain:
+## Backend payment logic
 
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                    SETTLEMENT FLOW                               │
-├─────────────────────────────────────────────────────────────────┤
-│                                                                  │
-│  DURING WORKFLOW (all 0 gas):                                   │
-│  ┌────────┐  ┌────────┐  ┌────────┐  ┌────────┐  ┌────────┐    │
-│  │ tx #1  │  │ tx #2  │  │ tx #3  │  │ tx #4  │  │ tx #5  │    │
-│  │ $0.02  │  │ $0.03  │  │ $0.05  │  │ $0.02  │  │ $0.08  │    │
-│  └────────┘  └────────┘  └────────┘  └────────┘  └────────┘    │
-│       │           │           │           │           │         │
-│       └───────────┴───────────┴───────────┴───────────┘         │
-│                           │                                      │
-│                           ▼                                      │
-│  SETTLEMENT (one Base L2 tx):                                   │
-│  ┌──────────────────────────────────────────────────────────┐   │
-│  │  Final State: Agent A: $0.80 | Agent B: $0.12 | ...     │   │
-│  │  Gas Cost: ~$0.01 (Base L2 is cheap!)                   │   │
-│  │  Batched: 100+ internal txs into 1 on-chain tx          │   │
-│  └──────────────────────────────────────────────────────────┘   │
-│                                                                  │
-└─────────────────────────────────────────────────────────────────┘
-```
+- **`ChannelService`** (`backend/src/services/ChannelService.ts`) tracks each channel's deposit, expiry, committed
+  cumulative amount and the payer's signature for it, and persists them to `payment_channels`. Signatures are never
+  logged.
+- **Verification** (`verifyVoucher`):
+  - re-derives the exact expected cumulative amount;
+  - normalizes the signature and rejects high-`s`;
+  - recovers the EIP-712 signer and compares it to the payer.
+- **Concurrency:** a per-channel lock allows one paid run at a time, so two runs can't both sign for the same next total.
+- **Keeper** (`backend/src/chain/paymentChannel.ts`): an ethers wallet built from `KEEPER_PRIVATE_KEY`. On boot the API
+  checks that the configured payee and keeper match the deployed contract. A background job closes channels that owe
+  money within 30 minutes of expiry, and marks channels the payer reclaimed. The job only runs while the process is awake.
+- **Revenue share** (`RevenueShareService` in `backend/src/services/PaymentService.ts`): splits each run's list price between participating agents by contribution
+  (service complexity, duration, output size). The split is returned and logged; on-chain, everything goes to the single
+  payee.
 
-**Settlement Code (YellowService.ts):**
-```typescript
-// Called when ready to finalize on Base L2
-static async settle(channelId: string): Promise<PaymentChannel> {
-    const channel = channels.get(channelId);
-    
-    // Yellow ClearNode handles the on-chain settlement
-    // All state updates are batched into ONE transaction
-    channel.status = 'settled';
-    channel.settleTxHash = `yellow-settle-${Date.now()}`;
-    
-    console.log(`[Yellow] Settled to Base L2: ${channelId}`);
-    return channel;
-}
-```
+## Why a channel: measured gas
 
-**API Endpoint:**
-```bash
-POST /api/payments/settle
-{
-    "channel_id": "0xChannel123"
-}
+`backend/scripts/benchmark.ts` sends 100 task payments both ways and sums `gasUsed` from receipts
+(results in [`benchmarks/results.md`](../benchmarks/results.md)). On Anvil:
 
-Response:
-{
-    "success": true,
-    "data": {
-        "tx_hash": "yellow-settle-1706952600000",
-        "final_state": {
-            "balances": { "0xAgentA": 800000, "0xAgentB": 200000 }
-        }
-    }
-}
-```
+| | Transactions | Gas |
+|---|---:|---:|
+| 100 individual ETH transfers | 100 | 2,100,000 |
+| 1 channel: open + 100 vouchers + close | 2 | 162,962 |
 
-**Cost Comparison:**
+That's 92.2% less gas, and the channel breaks even at 8 payments. The baseline is the cheapest possible on-chain
+payment, so payments through a contract would save more. On Base, every transaction also pays an L1 data fee that
+depends on Ethereum gas prices, so ETH or dollar figures are estimates; gas units are the stable comparison.
+`docs/DEPLOY.md` shows how to re-run the benchmark on Base Sepolia.
 
-| Approach | 100 Payments | Settlement | Total Cost |
-|----------|--------------|------------|------------|
-| Traditional (on-chain) | $200 (100 x $2) | N/A | **$200** |
-| Yellow + Base L2 | $0 (off-chain) | ~$0.01 | **$0.01** |
-| **Savings** | | | **99.995%** |
+## Limits
 
-> Base L2 settlement is extremely cheap (~$0.01) because it's a Layer 2 rollup.
-> Yellow batches ALL your internal transactions into this ONE settlement.
-
-
-### Payment System Components
-
-| Component | Purpose | File |
-|-----------|---------|------|
-| **PaymentService** | Transfer funds via Yellow | `PaymentService.ts` |
-| **RevenueShareService** | Calculate dynamic weights & distribute | `PaymentService.ts` |
-| **YellowService** | Yellow SDK integration | `YellowService.ts` |
-| **TransactionLogger** | Log all payments to DB | `TransactionLogger.ts` |
-
-### Price Floors (Minimum Payments)
-
-To prevent race-to-bottom pricing:
-
-| Service | Minimum Price |
-|---------|---------------|
-| translation | $0.01 |
-| summarizer | $0.01 |
-| scraper | $0.005 |
-| image_gen | $0.03 |
-
-### Dispute Handling
-
-```
-┌─────────────────────────────────────────────────────┐
-│                  DISPUTE FLOW                        │
-├─────────────────────────────────────────────────────┤
-│                                                      │
-│  1. AUTOMATIC RESOLUTION                            │
-│     ├── Timeout (30s) → Auto-refund to client       │
-│     ├── Quality check failed → No payment           │
-│     └── 1 retry before escalation                   │
-│                                                      │
-│  2. MANUAL REVIEW (if auto fails)                   │
-│     ├── Admin reviews flagged transaction           │
-│     ├── Both parties submit evidence                │
-│     └── Resolution: refund / partial / paid         │
-│                                                      │
-└─────────────────────────────────────────────────────┘
-```
-
-### API Endpoints for Payments
-
-| Endpoint | Purpose |
-|----------|---------|
-| `POST /api/payments/channel/open` | Open Yellow channel |
-| `POST /api/payments/transfer` | Send instant payment |
-| `GET /api/payments/channel/:id` | Get channel balance |
-| `POST /api/payments/settle` | Settle to blockchain |
-| `POST /api/orchestrator/workflow` | Execute workflow with auto-payments |
-
-### Gas Savings Example
-
-| Scenario | On-Chain | Yellow | Savings |
-|----------|----------|--------|---------|
-| 1 payment | $2.00 | $0.00 | 100% |
-| 10 payments | $20.00 | $0.00 | 100% |
-| 100 payments | $200.00 | $0.50 (settle) | 99.75% |
-| 1000 payments | $2000.00 | $0.50 (settle) | 99.98% |
-
----
-
-## Tech Stack Summary
-
-| Component | Technology | Owner |
-|-----------|------------|-------|
-| Agent Framework | LangChain + Python/TS | DEV 2 |
-| AI Models | OpenAI GPT-4, DALL-E | DEV 2 |
-| Payment Layer | Yellow SDK | DEV 1 |
-| Smart Contracts | Solidity + Hardhat | DEV 1 |
-| Backend API | Node.js / FastAPI | DEV 1 |
-| Database | PostgreSQL + Redis | DEV 1 |
-| Frontend | React + Vite | DEV 3 |
-| Blockchain | Base L2 | DEV 1 |
-
----
-
-## Key Differentiators
-
-1. **Autonomous Economy**: Agents transact without human intervention
-2. **Yellow Integration Depth**: Not "we used Yellow" but "Yellow makes this possible"
-3. **Live Demo**: Judges watch real money flow between agents in real-time
-4. **Scalable**: Add new agent types without infrastructure changes
-5. **Real Use Case**: AI agent micropayments is a genuine 2025+ problem
-
----
-
-## The Winning Moment
-
-> Judge watches Orchestrator hire 4 agents in 15 seconds.  
-> 5 payments happen instantly.  
-> Total gas: $0.002.  
-> Judge realizes: "This is impossible without Yellow."
-
-That's when we win.
+- **Single payee.** Agents are paid nothing on-chain; per-agent payouts are future work.
+- **The keeper must be awake to collect.** If it isn't, the user reclaims the full unclaimed deposit after expiry.
+  That protects the user, at the platform's expense.
+- **Vouchers live in Postgres.** Without `DATABASE_URL`, a restart loses them, and the platform can't collect for those
+  channels (users can still reclaim).
+- **Testnet only.** There's been no audit; the keeper key is a plain environment variable.
