@@ -1,0 +1,32 @@
+# Render Blueprint: one free Docker web service (Node API + Python agents).
+# Secrets use sync: false, so Render asks for them in the dashboard; none are stored here.
+services:
+  - type: web
+    name: rogue-capital-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DEMO_MODE
+        value: "true"
+      - key: GEMINI_MODEL
+        value: gemini-2.5-flash
+      - key: BASE_SEPOLIA_RPC
+        value: https://sepolia.base.org
+      - key: CORS_ORIGINS
+        sync: false
+      - key: GOOGLE_API_KEY
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: ADMIN_TOKEN
+        sync: false
+      - key: PLATFORM_WALLET
+        sync: false
+      - key: SEED_AGENT_WALLETS
+        sync: false
