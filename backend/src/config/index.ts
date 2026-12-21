@@ -52,5 +52,7 @@ export const config = {
     // Neon Postgres (serverless HTTP driver). Unset = in-memory mode.
     databaseUrl: process.env.DATABASE_URL || '',
     enableDatabase: !!process.env.DATABASE_URL,
+    // 'neon' (default, serverless HTTP driver) or 'pg' (plain Postgres, e.g. a local Docker database)
+    databaseDriver: process.env.DATABASE_DRIVER === 'pg' ? 'pg' : 'neon',
 };
 

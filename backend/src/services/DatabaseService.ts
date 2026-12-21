@@ -1,13 +1,31 @@
-import { neon, NeonQueryFunction } from '@neondatabase/serverless';
+import { neon } from '@neondatabase/serverless';
+import { Pool } from 'pg';
 import { config } from '../config';
 
-// Neon serverless SQL client
-let sql: NeonQueryFunction<false, false> | null = null;
+/** Tagged-template SQL client: values become bind parameters, the result is the row array. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type SqlClient = (strings: TemplateStringsArray, ...values: unknown[]) => Promise<any[]>;
 
-export function getSQL() {
+let sql: SqlClient | null = null;
+
+/** Plain Postgres via node-postgres, for local development and tests (DATABASE_DRIVER=pg). */
+function pgClient(connectionString: string): SqlClient {
+    const pool = new Pool({ connectionString, max: 5 });
+    return async (strings, ...values) => {
+        const text = strings.reduce((acc, part, i) => acc + '$' + i + part);
+        return (await pool.query(text, values)).rows;
+    };
+}
+
+export function getSQL(): SqlClient | null {
     if (!sql && config.databaseUrl) {
-        sql = neon(config.databaseUrl);
-        console.log('[Database] Connected to Neon serverless database');
+        if (config.databaseDriver === 'pg') {
+            sql = pgClient(config.databaseUrl);
+            console.log('[Database] Connected to Postgres (node-postgres driver)');
+        } else {
+            sql = neon(config.databaseUrl) as unknown as SqlClient;
+            console.log('[Database] Connected to Neon serverless database');
+        }
     }
     return sql;
 }
