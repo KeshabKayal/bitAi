@@ -150,6 +150,9 @@ cp .env.example .env                                 # optional: GOOGLE_API_KEY
 python agent_server.py                               # 127.0.0.1:5001
 ```
 
+Agent unit tests: `python -m unittest discover -s tests`. Without a key, `python tests/fake_gemini_server.py`
+serves the agents with a stub model instead of Gemini (test only), so paid multi-step runs can be checked end to end.
+
 **3. Backend**
 
 ```bash

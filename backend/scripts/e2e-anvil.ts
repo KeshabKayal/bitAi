@@ -6,6 +6,10 @@
  *   API_BASE=http://localhost:5000 RPC_URL=http://127.0.0.1:8545 npx tsx scripts/e2e-anvil.ts
  *
  * USER_PRIVATE_KEY defaults to Anvil's public test account #3. Never use a real key here.
+ *
+ * Without GOOGLE_API_KEY the summarizer falls back to a free demo response. To check that a
+ * multi-step run with Gemini steps is charged, run the agents with the stub instead:
+ *   cd agents && python tests/fake_gemini_server.py
  */
 import { ethers } from 'ethers';
 
@@ -106,6 +110,38 @@ async function main() {
         check('demo-mode run succeeds but is not charged', run3.charged === false);
     } else {
         check('summarizer run (Gemini configured) is charged', run3.success && run3.charged === true, run3.error || '');
+    }
+
+    // 6b. Two-step workflow, as the Workflow Builder sends it: scraper -> summarizer. The summarizer
+    //     gets the scraper's output (not the request input), and the voucher covers both steps.
+    const wfUrl = 'https://example.com';
+    const twoStep = [
+        { serviceType: 'scraper', input: { text: wfUrl, url: wfUrl, prompt: wfUrl } },
+        { serviceType: 'summarizer' },
+    ];
+    const qw = (await api('POST', '/api/orchestrator/quote', { userWallet: user.address, channelId, steps: twoStep })).json;
+    const stepPrices = qw.success ? qw.data.steps.map((s: any) => BigInt(s.priceWei)) : [];
+    check('2-step quote prices both steps', qw.success && stepPrices.length === 2 && stepPrices.every((p: bigint) => p > 0n)
+        && BigInt(qw.data.amount) === stepPrices[0] + stepPrices[1], qw.error || `amount ${qw.data?.amount}`);
+    const spentBeforeWf = BigInt(qw.data.previousAmount);
+    const sigw = await user.signTypedData(qw.data.typedData.domain, qw.data.typedData.types, qw.data.typedData.message);
+    const runw = (await api('POST', '/api/orchestrator/workflow', {
+        userWallet: user.address, channelId, steps: twoStep,
+        voucher: { cumulativeAmount: qw.data.cumulativeAmount, signature: sigw },
+    })).json.data;
+    check('2-step workflow succeeds with both steps', runw.success && runw.steps.length === 2, runw.error || '');
+    if (runw.success) {
+        const [s1, s2] = runw.steps;
+        check('step 2 receives step 1 output', JSON.stringify(s2.input) === JSON.stringify(s1.output));
+        check('summarizer output is plain text', typeof s2.output === 'string' && s2.output.length > 0, JSON.stringify(s2.output).slice(0, 60));
+        const ch = (await api('GET', `/api/payments/channel/${channelId}`)).json.data;
+        if (runw.steps.some((s: any) => s.demo)) {
+            // No Gemini key: the demo fallback makes the whole run free
+            check('2-step demo run is not charged', runw.charged === false && BigInt(ch.balanceB) === spentBeforeWf);
+        } else {
+            check('2-step run is charged for both steps', runw.charged === true && ch.balanceB === qw.data.cumulativeAmount
+                && BigInt(ch.balanceB) > spentBeforeWf, `spent ${ch.balanceB}`);
+        }
     }
 
     // 7. Second paid run, then close via the keeper
