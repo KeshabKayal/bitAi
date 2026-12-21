@@ -1,4 +1,6 @@
-# Single Render web service: Node API (public) + Python agents (gunicorn on localhost).
+# One container: Node API (public) + Python agents (gunicorn on localhost only).
+# Runs on Azure App Service (WEBSITES_PORT=8080) or Render (injects PORT). Contains no secrets:
+# all configuration comes from environment variables / app settings at runtime.
 
 # ---- Build the TypeScript backend ----
 FROM node:22-bookworm-slim AS backend-build
@@ -16,6 +18,7 @@ COPY --from=node:22-bookworm-slim /usr/local/bin/node /usr/local/bin/node
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     NODE_ENV=production \
+    PORT=8080 \
     AGENT_SERVER_PORT=5001 \
     AGENT_SERVER_URL=http://127.0.0.1:5001 \
     AGENT_WORKERS=1
@@ -37,6 +40,7 @@ RUN useradd --create-home --uid 10001 app \
     && chown -R app:app /app
 USER app
 
-# Render injects PORT (default 10000); the Node API listens on it.
-EXPOSE 10000
+# The Node API listens on $PORT: 8080 by default (set WEBSITES_PORT=8080 on App Service);
+# platforms that inject PORT (Render) override it.
+EXPOSE 8080
 CMD ["/app/start.sh"]
