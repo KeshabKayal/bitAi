@@ -1,0 +1,82 @@
+# Build the API image (Node + Python agents), push it to GitHub Container Registry,
+# then point the Azure App Service web app at the new image.
+#
+# Setup (see docs/DEPLOY.md, "Azure App Service"):
+#   - Secret   AZURE_WEBAPP_PUBLISH_PROFILE: the web app's publish profile (XML)
+#   - Variable AZURE_WEBAPP_NAME: the web app's name (optional, defaults below)
+#   - The ghcr.io package must be public so App Service can pull it without credentials.
+name: Build and deploy API (Azure App Service)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: deploy-azure
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io
+  AZURE_WEBAPP_NAME: ${{ vars.AZURE_WEBAPP_NAME || 'rogue-capital-api' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      image: ${{ steps.name.outputs.image }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # ghcr.io image names must be lowercase
+      - id: name
+        run: echo "image=${REGISTRY}/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Adds OCI labels (source repo, revision) so the package is linked to this repository
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ steps.name.outputs.image }}
+          tags: |
+            type=sha,format=long,prefix=
+            type=raw,value=latest
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    env:
+      PUBLISH_PROFILE: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE }}
+    steps:
+      - name: Skip if Azure is not configured yet
+        if: env.PUBLISH_PROFILE == ''
+        run: echo "::notice::AZURE_WEBAPP_PUBLISH_PROFILE is not set; image pushed, deploy skipped."
+
+      # Deploys the immutable commit tag, so App Service runs exactly this build
+      - name: Deploy image to App Service
+        if: env.PUBLISH_PROFILE != ''
+        uses: azure/webapps-deploy@v3
+        with:
+          app-name: ${{ env.AZURE_WEBAPP_NAME }}
+          publish-profile: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE }}
+          images: ${{ needs.build.outputs.image }}:${{ github.sha }}
