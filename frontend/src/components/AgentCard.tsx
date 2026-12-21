@@ -233,7 +233,10 @@ export function AgentCard({ agent, wallet }: Props) {
   const [detailOpen, setDetailOpen] = useState(false);
   const [inputs, setInputs] = useState<Record<string, string>>({});
   const [executing, setExecuting] = useState(false);
-  const [result, setResult] = useState<{ output: unknown; cost: number; duration: number; demo?: boolean; demoReason?: string } | null>(null);
+  const [result, setResult] = useState<{
+    output: unknown; cost: number; duration: number; demo?: boolean; demoReason?: string;
+    charged: boolean; chargedWei: string; spentWei?: string; voucherNo?: number;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const firstService = agent.services[0];
@@ -355,11 +358,15 @@ export function AgentCard({ agent, wallet }: Props) {
       }
 
       // A single-step workflow pinned to this agent, paid with a signed voucher (no gas)
+      let quoteAmount: string | undefined;
       const workflowResult = await runPaidWorkflow(
         wallet.address,
         channel.channelId,
         [{ serviceType: serviceType as ServiceType, input: inputPayload, agentWallet: agent.wallet }],
-        (quote) => toast(`Sign a voucher for ${formatWei(quote.amount)} ETH in your wallet (no gas)`, { icon: '\u270d\ufe0f' })
+        (quote) => {
+          quoteAmount = quote.amount;
+          toast(`Sign a voucher for ${formatWei(quote.amount)} ETH in your wallet (no gas)`, { icon: '\u270d\ufe0f' });
+        }
       );
 
       if (!workflowResult.success) {
@@ -377,6 +384,11 @@ export function AgentCard({ agent, wallet }: Props) {
         duration: stepResult.duration,
         demo: stepResult.demo,
         demoReason: stepResult.demoReason,
+        // What the signed voucher actually committed, not the list price
+        charged: workflowResult.charged === true,
+        chargedWei: workflowResult.charged === true ? (quoteAmount ?? '0') : '0',
+        spentWei: workflowResult.channel?.balanceB,
+        voucherNo: workflowResult.channel?.nonce,
       });
 
       saveToHistory({
@@ -700,9 +712,14 @@ export function AgentCard({ agent, wallet }: Props) {
                   <CheckCircle2 className="w-5 h-5 text-emerald-400" />
                   <span className="font-semibold text-emerald-400">Success</span>
                   <span className="text-sm text-gray-400 ml-auto">
-                    ${result.cost.toFixed(4)} • {(result.duration / 1000).toFixed(2)}s
+                    {result.charged ? `Charged ${formatWei(result.chargedWei)} ETH` : 'Not charged'} • {(result.duration / 1000).toFixed(2)}s
                   </span>
                 </div>
+                {result.charged && result.spentWei && (
+                  <div className="text-xs text-gray-400 mb-2">
+                    Voucher #{result.voucherNo}: {formatWei(result.spentWei)} ETH spent on this channel so far (signed off-chain, settled when the channel closes)
+                  </div>
+                )}
                 {result.demo && <DemoBadge reason={result.demoReason} />}
                 <div className="glass rounded-lg p-3 max-h-64 overflow-y-auto">
                   {formatOutput(result.output, serviceType)}

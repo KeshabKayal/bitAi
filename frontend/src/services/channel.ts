@@ -76,6 +76,10 @@ async function sendContractTx(from: string, cfg: PlatformConfig, data: string, v
 export async function openChannel(address: string, depositWei: bigint): Promise<string> {
     const cfg = await getPlatformConfig();
     if (!cfg.paymentsEnabled) throw new Error('Payments are disabled: the backend has no channel contract configured');
+    if (cfg.platformWallet && getAddress(cfg.platformWallet) === getAddress(address)) {
+        // The payee would pay itself: every task would look free and the close would return everything
+        throw new Error('This wallet is the platform (payee) wallet. Switch to a different account to open a channel.');
+    }
     const data = channelInterface.encodeFunctionData('open', [cfg.channelDurationSeconds]);
     const txHash = await sendContractTx(address, cfg, data, depositWei);
     await api.fundWalletChannel(address, { txHash });
