@@ -24,8 +24,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     AGENT_WORKERS=1
 
 WORKDIR /app
-COPY agents/requirements.txt agents/requirements.txt
-RUN pip install --no-cache-dir -r agents/requirements.txt
+COPY agents/requirements.txt agents/constraints.txt agents/
+RUN pip install --no-cache-dir -r agents/requirements.txt -c agents/constraints.txt
 
 COPY agents/ agents/
 COPY --from=backend-build /build/dist backend/dist

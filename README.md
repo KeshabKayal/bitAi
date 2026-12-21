@@ -145,7 +145,7 @@ The payee and keeper are Anvil test accounts #1 and #2. On a fresh Anvil the con
 ```bash
 cd agents
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
+pip install -r requirements.txt -c constraints.txt     # exact versions of the deployed image
 cp .env.example .env                                 # optional: GOOGLE_API_KEY
 python agent_server.py                               # 127.0.0.1:5001
 ```
