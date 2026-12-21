@@ -282,6 +282,11 @@ Commit those files and redeploy Vercel.
 - **Expiry:** channels last 24 h by default (`CHANNEL_DURATION_SECONDS`). The backend's keeper job closes channels that owe
   money in their last 30 minutes. On App Service with Always On it runs continuously; on a sleeping free host it can miss.
   After expiry the user can reclaim everything not yet claimed, from the channel card.
+- **Keep `DATABASE_URL` set in production.** App Service overlaps the old and new container during a restart or
+  deploy. With a database both processes read and commit vouchers through it, so nothing is lost. Without one, each
+  process has its own memory, and a close handled by the process that didn't record the vouchers settles too little.
+- **Test with a separate wallet.** Open channels from an account other than `PLATFORM_WALLET`: the payee paying itself
+  gets everything back, so charging can't be seen (the frontend now refuses it).
 - Per-IP rate limits: 10 workflow runs and 30 quotes per minute, 5 uploads per minute.
 - Admin API (`POST /api/agents/register`, etc.) needs `Authorization: Bearer $ADMIN_TOKEN`. The frontend never calls it.
 

@@ -130,6 +130,10 @@ depends on Ethereum gas prices, so ETH or dollar figures are estimates; gas unit
 - **Single payee.** Agents are paid nothing on-chain; per-agent payouts are future work.
 - **The keeper must be awake to collect.** If it isn't, the user reclaims the full unclaimed deposit after expiry.
   That protects the user, at the platform's expense.
-- **Vouchers live in Postgres.** Without `DATABASE_URL`, a restart loses them, and the platform can't collect for those
-  channels (users can still reclaim).
+- **Vouchers live in Postgres.** The database row is the source of truth: every quote, voucher commit, close and channel
+  read starts from it. A voucher is committed with a compare-and-set on the amount it extends, and a close first claims
+  the row at the amount the payer signed for, so several backend processes (a restart or redeploy overlapping the old
+  container, or more than one instance) can share one database and the close always settles the latest voucher.
+  Without `DATABASE_URL` state is in memory: run exactly one process, and a restart loses the vouchers, so the platform
+  can't collect for those channels (users can still reclaim).
 - **Testnet only.** There's been no audit; the keeper key is a plain environment variable.

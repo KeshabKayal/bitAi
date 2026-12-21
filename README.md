@@ -172,8 +172,13 @@ DEMO_MODE=true
 
 ```bash
 npm run dev                             # http://localhost:5000
+npm test                                # unit tests (pricing: every paid task raises the voucher)
 npx tsx scripts/e2e-anvil.ts            # optional: full paid flow without a browser (15 checks)
 ```
+
+Optional: two backends sharing one Postgres, with runs and the close split between them (18 checks). It needs a
+throwaway database; the command is in the header of `backend/scripts/e2e-multi-instance.ts`. `DATABASE_DRIVER=pg`
+lets the backend use any Postgres instead of Neon.
 
 **4. Frontend**
 
