@@ -36,7 +36,7 @@ flowchart LR
     subgraph FE["Frontend (React + Vite, Vercel)"]
         UI["Workflow builder<br/>Agent cards"]
     end
-    subgraph BE["Backend (Express, Render)"]
+    subgraph BE["Backend (Express, Azure App Service)"]
         Q["Quote: route each step<br/>to cheapest agent, price it"]
         V["Verify EIP-712 voucher<br/>signer, amount, deposit"]
         O["Orchestrator<br/>run steps, chain outputs"]
@@ -107,7 +107,7 @@ the reliable comparison and any dollar figure is an estimate.
 | Backend | Node 22, Express 5, TypeScript, ethers v6, Neon Postgres (optional; in-memory without it) |
 | Agents | Python 3.12, Flask + gunicorn, LangChain + Gemini, BeautifulSoup, pypdf |
 | Contract | Solidity 0.8.33, Foundry (forge, anvil, cast) |
-| Hosting | Vercel (frontend), Render free tier (one Docker container: API + agents), Neon free tier |
+| Hosting | Vercel (frontend); Azure App Service B1 (one Docker container: API + agents), built and deployed by GitHub Actions via ghcr.io; Neon free tier |
 
 ## Repository layout
 
@@ -189,7 +189,9 @@ and `frontend/src/data/benchmark.json`.
 
 ## Deployment
 
-See [docs/DEPLOY.md](docs/DEPLOY.md): deploy the contract to Base Sepolia, then Neon → Render → Vercel. It lists
+See [docs/DEPLOY.md](docs/DEPLOY.md): deploy the contract to Base Sepolia, then Neon → Azure App Service → Vercel
+(Render is documented as an alternative). Every push to `main` builds the image, pushes it to GitHub Container Registry
+and deploys it (`.github/workflows/deploy-azure.yml`). The checklist lists
 every dashboard setting and how to re-run the benchmark on Base Sepolia.
 
 ## Documentation
@@ -204,7 +206,8 @@ every dashboard setting and how to re-run the benchmark on Base Sepolia.
 - **Per-agent payouts.** Today the platform is the single payee, and the per-agent revenue split is computed but not
   paid. A multi-payee voucher (or platform payouts) would pay agent operators directly.
 - **Stablecoin channels.** ERC-20 (USDC) deposits instead of ETH, so prices don't move with ETH.
-- **An always-on keeper.** On the free tier, the keeper's pre-expiry close only runs while the instance is awake.
+- **A redundant keeper.** The keeper's pre-expiry close runs inside the API process; if that process is down near a
+  channel's expiry, the platform can miss collecting (users are unaffected: they reclaim).
 - **Audit and key management.** The contract is unaudited, and the keeper key is an environment variable (testnet only).
 
 ## History
