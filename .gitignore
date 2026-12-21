@@ -12,3 +12,6 @@ pdf_doc/
 
 # Editor/agent scratch files
 tmpclaude-*
+
+# Azure publish profiles hold deployment credentials
+*.PublishSettings
