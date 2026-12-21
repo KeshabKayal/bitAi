@@ -1,4 +1,6 @@
 import os
+
+from llm_text import message_text
 from langchain_google_genai import ChatGoogleGenerativeAI
 class SummarizerAgent:
     def __init__(self):
@@ -25,6 +27,6 @@ Text to summarize:
         response = self.llm.invoke(prompt)
         
         return {
-            "output": response.content,
+            "output": message_text(response.content),
             "cost": 0.03 # Fixed cost for demo
         }

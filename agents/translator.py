@@ -1,6 +1,7 @@
 import os
 from langchain_google_genai import ChatGoogleGenerativeAI
 from dotenv import load_dotenv
+from llm_text import message_text
 
 load_dotenv()
 
@@ -38,6 +39,6 @@ class Translator:
         
         # Returns structured data for the Orchestrator to handle chaining and payments
         return {
-            "output": response.content,
+            "output": message_text(response.content),
             "cost": self.price
         }

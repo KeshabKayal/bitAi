@@ -16,6 +16,7 @@ app = Flask(__name__)
 app.config['MAX_CONTENT_LENGTH'] = 15 * 1024 * 1024
 
 # Import agents
+from llm_text import input_text
 from summarizer import SummarizerAgent
 from translator import Translator
 from scraper import ScraperAgent
@@ -72,21 +73,17 @@ def execute():
         
         result = None
         
-        if service_type == 'summarizer':
-            # Extract text from input - handle string (chained workflow) or dict
-            if isinstance(input_data, str):
-                text = input_data
-            else:
-                text = input_data.get('text') or input_data.get('prompt') or input_data.get('output') or str(input_data)
-            result = run_llm_agent(summarizer, text)
-            
-        elif service_type == 'translation':
-            # Extract text from input - handle string (chained workflow) or dict
-            if isinstance(input_data, str):
-                text = input_data
-            else:
-                text = input_data.get('text') or input_data.get('output') or str(input_data)
-            result = run_llm_agent(translator, text)
+        if service_type in ('summarizer', 'translation'):
+            # Request input ({"text": ...}) or the previous step's output in a workflow:
+            # a string, the scraper's {"title", "content", ...} or a list of content blocks
+            text = input_text(input_data)
+            if not text.strip():
+                return jsonify({
+                    "success": False,
+                    "error": "No text to process (empty input, or the previous step returned no text)"
+                }), 400
+            agent = summarizer if service_type == 'summarizer' else translator
+            result = run_llm_agent(agent, text)
             
         elif service_type == 'pdf_loader':
             if pdf_loader:

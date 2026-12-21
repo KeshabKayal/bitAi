@@ -12,3 +12,4 @@ contracts
 backend/dist
 pdf_doc
 *.md
+agents/tests
