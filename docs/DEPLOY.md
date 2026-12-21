@@ -60,7 +60,7 @@ Optional, so the contract shows its source on Basescan: add `--verify --ethersca
 
 ## 2. Neon (database)
 
-1. Create a project. AWS Asia Pacific (Singapore) is the closest region to Central India.
+1. Create a project in **AWS Asia Pacific (Singapore)** (`aws-ap-southeast-1`), the same city as the App Service plan (Azure **Southeast Asia**), so database round-trips stay short.
 2. **Connection Details** → copy the **pooled** connection string (`postgresql://...neon.tech/neondb?sslmode=require`).
    That's your `DATABASE_URL`. The backend creates and migrates its tables on boot.
 
@@ -97,7 +97,7 @@ The container listens on **8080** (`PORT=8080` in the image). It doesn't use Web
 
 ```bash
 RG=rogue-capital-rg
-LOC=centralindia
+LOC=southeastasia               # Singapore, next to Neon aws-ap-southeast-1
 PLAN=shared-linux-b1            # one plan, shared with DevHive's API
 APP=rogue-capital-api           # must be globally unique; also set it as AZURE_WEBAPP_NAME in step 3.4
 IMAGE=ghcr.io/keshabkayal/bitai:latest
@@ -108,7 +108,12 @@ az appservice plan create --resource-group $RG --name $PLAN --location $LOC --is
 az webapp create --resource-group $RG --plan $PLAN --name $APP --container-image-name $IMAGE
 ```
 
-If the plan already exists (created for DevHive), skip `az appservice plan create` and use its name and resource group
+A web app always runs in its plan's region, so the plan must be in **Southeast Asia**. Azure doesn't move a plan to
+another region: if a plan was already created elsewhere (e.g. Central India), create a new one in Southeast Asia and move
+DevHive's app to it as well, or the two can't share a plan. Check with
+`az appservice plan list --query "[].{name:name, location:location, sku:sku.name}" -o table`.
+
+If the plan already exists in Southeast Asia (created for DevHive), skip `az appservice plan create` and use its name and resource group
 in `az webapp create --plan`. A plan in another resource group can be passed by its full resource ID.
 
 Platform settings:
@@ -212,7 +217,7 @@ Portal → **Cost Management + Billing** → **Cost Management** → **Budgets**
 3. **Alert conditions:** Actual 50%, Actual 100%, Forecasted 100%. **Alert recipients:** your email. **Create**.
 
 Budgets send alerts; they don't stop resources. An App Service plan bills hourly **while it exists**, even if its apps are
-stopped, and both web apps share this plan's cost. Check the B1 price for Central India in the Azure pricing calculator.
+stopped, and both web apps share this plan's cost. Check the B1 price for Southeast Asia in the Azure pricing calculator.
 
 ## 4. Vercel (frontend)
 
