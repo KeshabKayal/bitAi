@@ -84,8 +84,14 @@ export class OrchestratorService {
                     return b.reputation - a.reputation || a.wallet.localeCompare(b.wallet);
                 })[0];
             }
-            const priceUsd = agent.pricing.find((p) => p.serviceType === step.serviceType)?.priceUsdc ?? 0;
-            steps.push({ serviceType: step.serviceType, agent, priceUsd, priceWei: PaymentService.priceToWei(priceUsd) });
+            const priceUsd = Number(agent.pricing.find((p) => p.serviceType === step.serviceType)?.priceUsdc);
+            let priceWei: bigint;
+            try {
+                priceWei = PaymentService.priceToWei(priceUsd);
+            } catch (error) {
+                throw new Error(`Agent ${agent.wallet} has no valid price for ${step.serviceType}: ${error instanceof Error ? error.message : error}`);
+            }
+            steps.push({ serviceType: step.serviceType, agent, priceUsd, priceWei });
         }
         return { steps, totalWei: steps.reduce((sum, s) => sum + s.priceWei, 0n) };
     }
@@ -93,7 +99,7 @@ export class OrchestratorService {
     /** Price a workflow and return the EIP-712 voucher the payer must sign for it. */
     static async quoteWorkflow(payer: string, channelId: string, workflowSteps: WorkflowStep[]) {
         const plan = await this.planWorkflow(workflowSteps);
-        const quote = ChannelService.quote(channelId, payer, plan.totalWei);
+        const quote = await ChannelService.quote(channelId, payer, plan.totalWei);
         return {
             ...quote,
             steps: plan.steps.map((s) => ({
@@ -135,7 +141,7 @@ export class OrchestratorService {
         try {
             // 1. Plan and verify payment before doing any work
             const plan = await this.planWorkflow(workflowSteps);
-            const signature = ChannelService.verifyVoucher(channelId, payer, plan.totalWei, voucher.cumulativeAmount, voucher.signature);
+            const verified = await ChannelService.verifyVoucher(channelId, payer, plan.totalWei, voucher.cumulativeAmount, voucher.signature);
             console.log(`[Orchestrator] Voucher verified: cumulative ${voucher.cumulativeAmount} wei`);
 
             // 2. Run the steps, chaining outputs
@@ -177,8 +183,9 @@ export class OrchestratorService {
             } else {
                 channelState = await ChannelService.commitVoucher(
                     channelId,
+                    verified.previousAmount,
                     voucher.cumulativeAmount,
-                    signature,
+                    verified.signature,
                     plan.steps.map((s) => ({ agentWallet: s.agent.wallet, amount: s.priceWei, serviceType: s.serviceType }))
                 );
             }
