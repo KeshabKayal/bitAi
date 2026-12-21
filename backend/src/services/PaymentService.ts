@@ -9,10 +9,21 @@ import {
 } from '../types';
 
 export class PaymentService {
-    /** Convert a USD list price to wei at the configured WEI_PER_USD rate. */
-    static priceToWei(priceUsd: number): bigint {
-        // 6 decimal places of USD precision
-        return (BigInt(Math.round(priceUsd * 1_000_000)) * config.weiPerUsd) / 1_000_000n;
+    /**
+     * Convert a USD list price to wei at the configured WEI_PER_USD rate (6 decimal places of USD,
+     * rounded up to a whole wei). Every paid task must cost at least 1 wei: a price that would
+     * round to 0 is rejected, so a successful paid run always raises the cumulative voucher.
+     */
+    static priceToWei(priceUsd: number, weiPerUsd: bigint = config.weiPerUsd): bigint {
+        if (typeof priceUsd !== 'number' || !Number.isFinite(priceUsd) || priceUsd <= 0) {
+            throw new Error(`Invalid task price: ${priceUsd} (must be a positive USD amount)`);
+        }
+        const microUsd = BigInt(Math.round(priceUsd * 1_000_000));
+        const wei = (microUsd * weiPerUsd + 999_999n) / 1_000_000n;
+        if (wei <= 0n) {
+            throw new Error(`Task price $${priceUsd} is below the smallest chargeable amount at WEI_PER_USD=${weiPerUsd}`);
+        }
+        return wei;
     }
 
     /**
