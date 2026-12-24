@@ -1,7 +1,7 @@
 import os
 from langchain_google_genai import ChatGoogleGenerativeAI
 from dotenv import load_dotenv
-from llm_text import message_text
+from llm_text import UNTRUSTED_NOTICE, message_text, untrusted_block
 
 load_dotenv()
 
@@ -43,8 +43,9 @@ class Translator:
         prompt = (
             instruction
             + "Return only the complete translated text with proper punctuation. "
-            + "Make sure all sentences are complete.\n\n"
-            + f"Text: {text}"
+            + "Make sure all sentences are complete.\n"
+            + UNTRUSTED_NOTICE + "\n\n"
+            + untrusted_block(str(text))
         )
 
         response = self.llm.invoke(prompt)

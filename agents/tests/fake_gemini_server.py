@@ -25,7 +25,8 @@ class FakeLLM:
         self.label = label
 
     def invoke(self, prompt):
-        last_line = prompt.strip().splitlines()[-1][:120]
+        text = prompt.rsplit("<untrusted_text>", 1)[-1].split("</untrusted_text>", 1)[0].strip()
+        last_line = (text.splitlines() or [""])[-1][:120]
         return AIMessage(content=[{"type": "text", "text": f"[{self.label}] {last_line}", "extras": {"signature": "c2ln"}}])
 
 

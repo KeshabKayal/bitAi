@@ -19,12 +19,11 @@ export interface ExecutorOptions {
     retryDelayMs?: number;
 }
 
-/** Agent input for a step. Outputs of earlier steps are only ever passed on as data. */
+/** Agent input for a step. An earlier step's output is only ever passed on as plain text. */
 export function buildInput(step: PlannedServiceStep, outputs: Map<string, unknown>): unknown {
-    const source = step.input.from === 'user' ? (step.input as { value: string }).value : outputs.get(step.input.from);
-    if (step.targetLanguage) return { data: source, target_language: step.targetLanguage };
+    const source = step.input.from === 'user' ? (step.input as { value: string }).value : asText(outputs.get(step.input.from));
     if (step.service === 'scraper') return { url: source };
-    return typeof source === 'string' ? { text: source } : source;
+    return step.targetLanguage ? { data: source, target_language: step.targetLanguage } : { text: source };
 }
 
 /** One attempt, stopped after timeoutMs or when the run is stopped, whether or not the agent listens. */
