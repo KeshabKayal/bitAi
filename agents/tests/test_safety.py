@@ -84,5 +84,28 @@ class SsrfGuardTest(unittest.TestCase):
         self.assertIsNone(result["output"]["content"])
 
 
+class OutputQualityTest(unittest.TestCase):
+    def execute(self, message):
+        import agent_server
+        with mock.patch.object(agent_server.translator, "_llm", mock.Mock(invoke=lambda _: message)):
+            return agent_server.app.test_client().post("/execute", json={"service_type": "translation", "input": "text"})
+
+    def test_cut_off_or_empty_output_is_an_error_not_a_result(self):
+        cut = self.execute(mock.Mock(content="half a", response_metadata={"finish_reason": "MAX_TOKENS"}))
+        self.assertEqual((cut.status_code, cut.get_json()["success"]), (422, False))
+        self.assertIn("too long", cut.get_json()["error"])
+        self.assertEqual(self.execute(mock.Mock(content="", response_metadata={"finish_reason": "STOP"})).status_code, 422)
+        self.assertEqual(self.execute(mock.Mock(content="ok", response_metadata={"finish_reason": "STOP"})).status_code, 200)
+
+    def scrape(self, html):
+        with mock.patch.object(scraper_module, "safe_get", return_value=(html.encode(), "text/html", "https://example.com/")):
+            return scraper_module.ScraperAgent().execute({"url": "https://example.com/"})["output"]["content"]
+
+    def test_scraper_prefers_the_main_content(self):
+        article = "A real sentence. " * 20
+        self.assertEqual(self.scrape(f"<div>Menu</div><main>{article}</main><div>Languages</div>"), article.strip())
+        self.assertIn("Everything", self.scrape("<main>Loading</main><p>Everything else</p>"))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -14,7 +14,7 @@ const SERVICE_NAMES: Record<string, string> = {
   pdf_loader: 'PDF Loader',
 };
 
-const EXAMPLE = 'Summarize this article and translate it to Hindi: https://en.wikipedia.org/wiki/State_channel';
+const EXAMPLE = 'Summarize this article and translate it to Hindi: https://en.wikipedia.org/wiki/Lightning_Network';
 
 function serviceName(type: string) {
   return SERVICE_NAMES[type] ?? type;

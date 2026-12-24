@@ -1,6 +1,7 @@
 """Run from agents/: python -m unittest discover -s tests"""
 import json
 import os
+import subprocess
 import sys
 import unittest
 
@@ -53,6 +54,22 @@ class TranslationTargetTest(unittest.TestCase):
         client = agent_server.app.test_client()
         res = client.post("/execute", json={"service_type": "translation", "input": {"data": "hi", "target_language": "French"}})
         self.assertEqual(res.status_code, 400)
+
+
+class LoggingTest(unittest.TestCase):
+    def test_hindi_output_survives_a_non_utf8_stdout(self):
+        # In a subprocess: the fix is made when the server module loads
+        code = (
+            "import agent_server as a\n"
+            "a.translator.execute = lambda *x: {'output': '\\u0928\\u092e\\u0938\\u094d\\u0924\\u0947', 'cost': 0.05}\n"
+            "r = a.app.test_client().post('/execute', json={'service_type': 'translation', 'input': '\\u0928'})\n"
+            "print('\\u0928')\n"
+            "assert r.status_code == 200, r.get_json()\n"
+        )
+        env = {**os.environ, "PYTHONIOENCODING": "cp1252", "PYTHONUTF8": "0"}
+        agents_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+        run = subprocess.run([sys.executable, "-c", code], cwd=agents_dir, env=env, capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
 
 
 if __name__ == "__main__":

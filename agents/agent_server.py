@@ -4,8 +4,15 @@ Run with: python agent_server.py
 """
 
 import os
+import sys
 from flask import Flask, request, jsonify
 from dotenv import load_dotenv
+
+# Logging must never fail a request: a Hindi character on a non-UTF-8 stdout (Windows, some
+# containers) would otherwise raise after the work is done.
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(errors="backslashreplace")
 
 # Load environment variables
 load_dotenv()
@@ -16,7 +23,7 @@ app = Flask(__name__)
 app.config['MAX_CONTENT_LENGTH'] = 15 * 1024 * 1024
 
 # Import agents
-from llm_text import input_text
+from llm_text import IncompleteOutput, input_text
 from summarizer import SummarizerAgent
 from translator import SUPPORTED_TARGETS, Translator
 from scraper import ScraperAgent
@@ -44,6 +51,8 @@ class LLMUnavailable(Exception):
 def run_llm_agent(fn, *args):
     try:
         return fn(*args)
+    except IncompleteOutput:
+        raise
     except Exception as e:
         # Log the detail server-side only; it can include request metadata.
         print(f"[AgentServer] Gemini call failed: {e.__class__.__name__}: {str(e)[:300]}")
@@ -93,7 +102,7 @@ def execute():
         service_type = data.get('service_type')
         input_data = data.get('input', {})
         
-        print(f"[AgentServer] Executing {service_type} with input: {str(input_data)[:100]}...")
+        print(f"[AgentServer] Executing {service_type}, {len(str(input_data))} characters in")
         
         result = None
         
@@ -140,7 +149,7 @@ def execute():
                 "error": f"Unknown service type: {service_type}"
             }), 400
         
-        print(f"[AgentServer] {service_type} completed. Output: {str(result.get('output', ''))[:100]}...")
+        print(f"[AgentServer] {service_type} completed, {len(str(result.get('output', '')))} characters out")
         
         return jsonify({
             "success": True,
@@ -148,6 +157,10 @@ def execute():
             "cost": result.get('cost', 0)
         })
         
+    except IncompleteOutput as e:
+        # Not a 5xx: trying again would end the same way
+        return jsonify({"success": False, "error": str(e)}), 422
+
     except LLMUnavailable:
         return jsonify({
             "success": False,

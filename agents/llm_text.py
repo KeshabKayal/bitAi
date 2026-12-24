@@ -33,6 +33,22 @@ def message_text(content: Any) -> str:
     return str(content)
 
 
+class IncompleteOutput(Exception):
+    """The model answered, but not with a complete result. The step fails, so it is not charged."""
+
+
+def complete_text(message: Any) -> str:
+    """The reply's text, refusing one that was cut off at the output limit or is empty."""
+    metadata = getattr(message, "response_metadata", None)
+    reason = metadata.get("finish_reason") if isinstance(metadata, dict) else None
+    if reason == "MAX_TOKENS":
+        raise IncompleteOutput("The text is too long for the AI model to finish. Try a shorter one, or summarize it first.")
+    text = message_text(message.content)
+    if not text.strip():
+        raise IncompleteOutput("The AI model returned no text for this input.")
+    return text
+
+
 def input_text(data: Any) -> str:
     """Extract the text to process from a request or a previous step's output."""
     if data is None:

@@ -1,7 +1,7 @@
 import os
 from langchain_google_genai import ChatGoogleGenerativeAI
 from dotenv import load_dotenv
-from llm_text import UNTRUSTED_NOTICE, message_text, untrusted_block
+from llm_text import UNTRUSTED_NOTICE, complete_text, untrusted_block
 
 load_dotenv()
 
@@ -44,6 +44,8 @@ class Translator:
             instruction
             + "Return only the complete translated text with proper punctuation. "
             + "Make sure all sentences are complete.\n"
+            + "Translate the whole text from start to end: do not shorten, summarize or skip any part, "
+            + "and do not add notes or comments of your own.\n"
             + UNTRUSTED_NOTICE + "\n\n"
             + untrusted_block(str(text))
         )
@@ -52,6 +54,6 @@ class Translator:
 
         # Returns structured data for the Orchestrator to handle chaining and payments
         return {
-            "output": message_text(response.content),
+            "output": complete_text(response),
             "cost": self.price
         }

@@ -1,6 +1,6 @@
 import os
 
-from llm_text import UNTRUSTED_NOTICE, message_text, untrusted_block
+from llm_text import UNTRUSTED_NOTICE, complete_text, untrusted_block
 from langchain_google_genai import ChatGoogleGenerativeAI
 class SummarizerAgent:
     def __init__(self):
@@ -27,6 +27,6 @@ IMPORTANT: Make sure every sentence is complete and ends with proper punctuation
         response = self.llm.invoke(prompt)
         
         return {
-            "output": message_text(response.content),
+            "output": complete_text(response),
             "cost": 0.03 # Fixed cost for demo
         }

@@ -70,8 +70,12 @@ class ScraperAgent:
             for element in soup(['script', 'style', 'nav', 'footer', 'header', 'aside']):
                 element.decompose()
             
-            # Extract clean text
+            # Extract clean text: the page's own main content when it marks one, else everything
             text_content = soup.get_text(separator=' ', strip=True)
+            main = soup.find('main') or soup.find('article')
+            main_text = main.get_text(separator=' ', strip=True) if main else ''
+            if len(main_text) >= 200:  # an empty shell filled in by scripts is not useful
+                text_content = main_text
             
             # Clean up whitespace
             text_content = ' '.join(text_content.split())

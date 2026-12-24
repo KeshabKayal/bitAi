@@ -91,7 +91,7 @@ Steps 2–4 repeat for every task without touching the chain. Only steps 1 and 5
    they can't work without it. Approving returns one EIP-712 voucher for the exact total; the frontend refuses to sign if
    that isn't the total on screen. Prices are recalculated when the run starts, and a change stops it.
 3. **Run.** Each step starts as soon as its input is ready, so independent steps run in parallel. An attempt is limited to
-   `STEP_TIMEOUT_MS` (60 s). Temporary errors (timeout, agent server down, 429/5xx, model unavailable) get one retry, then
+   `STEP_TIMEOUT_MS` (90 s). Temporary errors (timeout, agent server down, 429/5xx, model unavailable) get one retry, then
    other agents for the same service that were fixed with the plan and cost no more. Steps are streamed to the browser with
    their state, elapsed time and output. If the browser disconnects before the end, the run stops.
 4. **Charge.** The voucher counts only if every step gave a real result. A failed, stopped or demo run is free. A fallback
@@ -186,6 +186,9 @@ python agent_server.py                               # 127.0.0.1:5001
 Agent unit tests: `python -m unittest discover -s tests`. Without a key, `python tests/fake_gemini_server.py`
 serves the agents with a stub model instead of Gemini (test only), including a rule-based planner, so goals and paid
 multi-step runs can be checked end to end.
+
+With a key, `cd backend && npx tsx scripts/eval-planner.ts` sends 12 varied goals (possible, impossible, vague and one prompt
+injection) through the real planner and runs six of them, without a wallet or payment.
 
 **3. Backend**
 

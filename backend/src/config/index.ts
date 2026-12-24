@@ -24,7 +24,7 @@ export const config = {
     trialIpSalt: process.env.TRIAL_IP_SALT || process.env.DATABASE_URL || '',
 
     // Longest one attempt of a planned step may take
-    stepTimeoutMs: parseInt(process.env.STEP_TIMEOUT_MS || '60000', 10),
+    stepTimeoutMs: parseInt(process.env.STEP_TIMEOUT_MS || '90000', 10),
 
     // When true, a Gemini outage on summarizer/translation returns a flagged, free
     // fallback response instead of an error. Never used for any other failure.
