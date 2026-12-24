@@ -1,0 +1,179 @@
+import { useState } from 'react';
+import { AlertTriangle, ArrowRight, CheckCircle2, Loader2, PenLine, Sparkles, X } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { DemoBadge } from './DemoBadge';
+import { openChannelOf, useGoal } from '../hooks/use-goal';
+import { formatWei } from '../services/channel';
+import type { GoalPlan, GoalPlanStep, WalletState, WorkflowResult } from '../types';
+
+const SERVICE_NAMES: Record<string, string> = {
+  scraper: 'Web Scraper',
+  summarizer: 'Summarizer',
+  translation: 'Translator',
+  pdf_loader: 'PDF Loader',
+};
+
+const EXAMPLE = 'Summarize this article and translate it to Hindi: https://en.wikipedia.org/wiki/State_channel';
+
+function serviceName(type: string) {
+  return SERVICE_NAMES[type] ?? type;
+}
+
+function outputText(output: unknown): string {
+  if (typeof output === 'string') return output;
+  const content = (output as { content?: unknown } | null)?.content;
+  return typeof content === 'string' ? content : JSON.stringify(output, null, 2);
+}
+
+function inputLabel(step: GoalPlanStep, plan: GoalPlan): string {
+  if (step.input.from === 'user') return `from your goal: ${step.input.value ?? ''}`;
+  return `uses the result of step ${plan.steps.findIndex((s) => s.id === step.input.from) + 1}`;
+}
+
+function PlanReview({ plan, busy, onRemove }: { plan: GoalPlan; busy: boolean; onRemove: (id: string) => void }) {
+  return (
+    <div className="glass rounded-2xl p-6 space-y-3">
+      <h2 className="text-xl font-semibold">Plan</h2>
+      <ol className="space-y-3">
+        {plan.steps.map((step, i) => (
+          <li key={step.id} className="glass rounded-xl p-4 flex items-start justify-between gap-4">
+            <div className="flex gap-3 min-w-0">
+              <span className="w-8 h-8 rounded-lg bg-gradient-to-br from-yellow-500 to-orange-500 flex items-center justify-center font-bold text-black shrink-0">{i + 1}</span>
+              <div className="min-w-0">
+                <div className="font-semibold">
+                  {serviceName(step.service)}
+                  {step.targetLanguage && <span className="text-gray-400 font-normal"> to {step.targetLanguage}</span>}
+                </div>
+                <div className="text-sm text-gray-400 break-words">{inputLabel(step, plan)}</div>
+                <div className="text-xs text-gray-500 font-mono">Agent {step.agentWallet.slice(0, 10)}...{step.agentWallet.slice(-6)}</div>
+              </div>
+            </div>
+            <div className="flex items-center gap-3 shrink-0">
+              <div className="text-right">
+                <div className="text-emerald-400 font-semibold">${step.priceUsd.toFixed(2)}</div>
+                <div className="text-xs text-gray-500">{formatWei(step.priceWei)} ETH</div>
+              </div>
+              {plan.steps.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => onRemove(step.id)}
+                  disabled={busy}
+                  aria-label={`Remove step ${i + 1}`}
+                  className="w-8 h-8 rounded-lg bg-red-500/10 hover:bg-red-500/20 flex items-center justify-center text-red-400 disabled:opacity-40"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+          </li>
+        ))}
+      </ol>
+      <div className="flex justify-between border-t border-white/10 pt-3 font-semibold">
+        <span>Total for the whole plan</span>
+        <span className="text-emerald-400">${plan.totalUsd.toFixed(2)} <span className="text-xs text-gray-500">({formatWei(plan.totalWei)} ETH)</span></span>
+      </div>
+    </div>
+  );
+}
+
+function RunResult({ result }: { result: WorkflowResult }) {
+  return (
+    <div className={`glass rounded-2xl p-6 border space-y-4 ${result.success ? 'border-emerald-500/20' : 'border-red-500/30'}`}>
+      <h2 className="text-xl font-semibold flex items-center gap-2">
+        {result.success ? <CheckCircle2 className="w-5 h-5 text-emerald-400" /> : <AlertTriangle className="w-5 h-5 text-red-400" />}
+        {result.success ? 'Done' : 'The run failed'}
+      </h2>
+      {!result.success && <p className="text-red-300">{result.error} (not charged)</p>}
+      {result.steps.map((step) => (
+        <div key={step.step} className="glass rounded-xl p-4">
+          <div className="text-sm text-gray-400 mb-2">Step {step.step}: {serviceName(step.serviceType)} ({(step.duration / 1000).toFixed(1)}s)</div>
+          {step.demo && <DemoBadge reason={step.demoReason} />}
+          <div className="text-sm text-gray-200 whitespace-pre-wrap max-h-60 overflow-y-auto">{outputText(step.output)}</div>
+        </div>
+      ))}
+      {result.success && (
+        <p className="text-sm text-gray-400">
+          {result.charged ? `Charged $${result.totalCost.toFixed(2)} with one voucher (off-chain, no gas).` : 'Nothing was charged for this run.'}
+        </p>
+      )}
+    </div>
+  );
+}
+
+interface Props {
+  wallet: WalletState;
+  refreshBalance: () => Promise<void>;
+}
+
+export function GoalRunner({ wallet, refreshBalance }: Props) {
+  const [goal, setGoal] = useState('');
+  const { phase, plan, infeasible, result, error, makePlan, removeStep, approveAndRun, cancel } = useGoal(wallet, refreshBalance);
+  const channel = openChannelOf(wallet);
+  const busy = phase === 'planning' || phase === 'signing' || phase === 'running';
+  const paidBlocker = !wallet.address ? 'Connect your wallet to run this plan.' : !channel ? 'Open a payment channel in the Wallet section to run this plan.' : null;
+
+  return (
+    <div className="max-w-4xl mx-auto space-y-6">
+      <div>
+        <h1 className="text-3xl font-bold gradient-text flex items-center gap-3"><Sparkles className="w-7 h-7 text-amber-400" /> Goal</h1>
+        <p className="text-gray-400 mt-1">Say what you want. You get a plan with a fixed price, approve it once, and the agents do the rest.</p>
+      </div>
+
+      <form
+        className="glass rounded-2xl p-6 border border-amber-500/20 space-y-4"
+        onSubmit={(e) => { e.preventDefault(); if (goal.trim()) void makePlan(goal); }}
+      >
+        <label htmlFor="goal" className="block text-lg font-semibold">Your goal</label>
+        <textarea
+          id="goal"
+          value={goal}
+          onChange={(e) => setGoal(e.target.value)}
+          disabled={busy}
+          maxLength={4000}
+          placeholder={EXAMPLE}
+          className="w-full h-28 p-4 glass rounded-xl text-white placeholder-gray-500 focus:border-amber-500/50 focus:outline-none resize-none border border-white/10"
+        />
+        <div className="flex flex-wrap gap-3">
+          <Button type="submit" disabled={busy || !goal.trim()} className="bg-gradient-to-r from-yellow-400 to-orange-500 text-black font-semibold">
+            {phase === 'planning' ? <><Loader2 className="w-4 h-4 animate-spin mr-2" /> Planning...</> : <>Make a plan <ArrowRight className="w-4 h-4 ml-2" /></>}
+          </Button>
+          <Button type="button" variant="ghost" disabled={busy} onClick={() => setGoal(EXAMPLE)}>Use an example</Button>
+        </div>
+      </form>
+
+      {infeasible && (
+        <div role="status" className="glass rounded-xl p-4 border border-amber-500/30 text-amber-200 flex gap-3">
+          <AlertTriangle className="w-5 h-5 shrink-0" />
+          <div><span className="font-semibold">This goal can't be done with the available agents.</span> {infeasible}</div>
+        </div>
+      )}
+      {error && (
+        <div role="alert" className="glass rounded-xl p-4 border border-red-500/30 text-red-300 flex gap-3">
+          <AlertTriangle className="w-5 h-5 shrink-0" /> {error}
+        </div>
+      )}
+
+      {plan && phase !== 'done' && (
+        <>
+          <PlanReview plan={plan} busy={busy} onRemove={(id) => void removeStep(id)} />
+          <div className="flex flex-wrap items-center gap-3">
+            <Button
+              onClick={() => void approveAndRun()}
+              disabled={busy || Boolean(paidBlocker)}
+              className="bg-gradient-to-r from-yellow-400 to-orange-500 text-black font-semibold"
+            >
+              {phase === 'signing' || phase === 'running'
+                ? <><Loader2 className="w-4 h-4 animate-spin mr-2" /> {phase === 'signing' ? 'Waiting for your signature...' : 'Running...'}</>
+                : <><PenLine className="w-4 h-4 mr-2" /> Approve and sign for ${plan.totalUsd.toFixed(2)}</>}
+            </Button>
+            <Button variant="ghost" onClick={cancel} disabled={busy}>Cancel</Button>
+            {paidBlocker && <span className="text-sm text-gray-400">{paidBlocker}</span>}
+          </div>
+          <p className="text-xs text-gray-500">One signature covers the whole plan. If any step fails or uses a demo response, nothing is charged.</p>
+        </>
+      )}
+
+      {result && <RunResult result={result} />}
+    </div>
+  );
+}

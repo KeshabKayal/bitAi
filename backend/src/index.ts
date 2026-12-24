@@ -35,6 +35,8 @@ app.use(express.json({ limit: '1mb' }));
 app.use('/api/orchestrator/workflow', rateLimit({ windowMs: 60_000, max: 10 }));
 app.use('/api/orchestrator/quote', rateLimit({ windowMs: 60_000, max: 30 }));
 app.use('/api/orchestrator/plan', rateLimit({ windowMs: 60_000, max: 10 }));
+app.use('/api/orchestrator/plans/run', rateLimit({ windowMs: 60_000, max: 10 }));
+app.use('/api/orchestrator/plans', rateLimit({ windowMs: 60_000, max: 30 }));
 app.use('/api/files', rateLimit({ windowMs: 60_000, max: 5 }));
 
 // Health check
@@ -102,6 +104,7 @@ async function startServer() {
     - POST /api/agents/register          (admin)
     - POST /api/wallet/:address/fund-channel
     - POST /api/orchestrator/plan
+    - POST /api/orchestrator/plans/{remove-step,approve,run}
     - POST /api/orchestrator/quote
     - POST /api/orchestrator/workflow
     - POST /api/payments/settle

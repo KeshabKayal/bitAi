@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Bot, Activity, Workflow, Wallet, CreditCard } from 'lucide-react';
+import { Bot, Activity, Sparkles, Workflow, Wallet, CreditCard } from 'lucide-react';
 import { AgentList } from './components/AgentList';
 import { TransactionFeed } from './components/TransactionFeed';
 //import { GasSavings } from './components/GasSavings';
+import { GoalRunner } from './components/GoalRunner';
 import { WorkflowBuilder } from './components/WorkflowBuilder';
 import { WalletConnect } from './components/WalletConnect';
 import { PaymentDashboard } from './components/PaymentDashboard';
@@ -13,14 +14,14 @@ import { Dialog, DialogContent, DialogTrigger, DialogTitle } from '@/components/
 import { Button } from '@/components/ui/button';
 
 
-type Tab = 'agents' | 'transactions' | 'savings' | 'workflow' | 'payments';
+type Tab = 'goal' | 'agents' | 'transactions' | 'savings' | 'workflow' | 'payments';
 
 const TAB_STORAGE_KEY = 'roguecapital_active_tab';
 
 function getInitialTab(): Tab {
   try {
     const saved = localStorage.getItem(TAB_STORAGE_KEY);
-    if (saved && ['agents', 'transactions', 'savings', 'workflow', 'payments'].includes(saved)) {
+    if (saved && ['goal', 'agents', 'transactions', 'savings', 'workflow', 'payments'].includes(saved)) {
       return saved as Tab;
     }
   } catch {
@@ -44,6 +45,7 @@ function App() {
   };
 
   const tabs = [
+    { id: 'goal' as Tab, icon: Sparkles, label: 'Goal' },
     { id: 'agents' as Tab, icon: Bot, label: 'Agents' },
     { id: 'workflow' as Tab, icon: Workflow, label: 'Workflow' },
     { id: 'payments' as Tab, icon: CreditCard, label: 'Payments' },
@@ -187,6 +189,7 @@ function App() {
             exit={{ opacity: 0, y: -20 }}
             transition={{ duration: 0.3 }}
           >
+            {activeTab === 'goal' && <GoalRunner wallet={wallet} refreshBalance={refreshBalance} />}
             {activeTab === 'agents' && <AgentList wallet={wallet} />}
             {activeTab === 'transactions' && <TransactionFeed />}
 

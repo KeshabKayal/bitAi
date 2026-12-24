@@ -12,6 +12,9 @@ import type {
   QuoteWorkflowRequest,
   QuoteWorkflowResponse,
   GetPricingResponse,
+  GoalPlanResponse,
+  GoalQuote,
+  RunGoalRequest,
   PlatformConfig,
   ServiceType,
   // Payments
@@ -95,6 +98,34 @@ export const api = {
    */
   executeWorkflow: (data: ExecuteWorkflowRequest): Promise<AxiosResponse<ExecuteWorkflowResponse>> =>
     axios.post(`${API_BASE}/api/orchestrator/workflow`, data),
+
+  /**
+   * Turn a goal into a validated, priced plan (runs and charges nothing)
+   * POST /api/orchestrator/plan
+   */
+  planGoal: (goal: string): Promise<AxiosResponse<GoalPlanResponse>> =>
+    axios.post(`${API_BASE}/api/orchestrator/plan`, { goal }),
+
+  /**
+   * Take a step out of a plan; the server re-checks and re-prices what is left
+   * POST /api/orchestrator/plans/remove-step
+   */
+  removePlanStep: (planId: string, stepId: string): Promise<AxiosResponse<GoalPlanResponse>> =>
+    axios.post(`${API_BASE}/api/orchestrator/plans/remove-step`, { planId, stepId }),
+
+  /**
+   * Approve a plan and get the one voucher that covers it
+   * POST /api/orchestrator/plans/approve
+   */
+  approvePlan: (data: { planId: string; userWallet: string; channelId: string }): Promise<AxiosResponse<{ success: boolean; data: GoalQuote; error?: string }>> =>
+    axios.post(`${API_BASE}/api/orchestrator/plans/approve`, data),
+
+  /**
+   * Run an approved plan, paid by its signed voucher
+   * POST /api/orchestrator/plans/run
+   */
+  runPlan: (data: RunGoalRequest): Promise<AxiosResponse<ExecuteWorkflowResponse>> =>
+    axios.post(`${API_BASE}/api/orchestrator/plans/run`, data),
 
   /**
    * Compare pricing for a service across all available agents

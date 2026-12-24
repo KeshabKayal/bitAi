@@ -1,6 +1,7 @@
 import { Response, Router } from 'express';
 import { OrchestratorService, VoucherInput, WorkflowStep } from '../services/OrchestratorService';
-import { checkGoal, InvalidPlanError, planGoal } from '../services/PlannerService';
+import { GoalService } from '../services/GoalService';
+import { InvalidPlanError } from '../services/PlannerService';
 
 const router = Router();
 
@@ -16,13 +17,56 @@ function planError(res: Response, error: unknown): void {
 
 /**
  * POST /api/orchestrator/plan
- * Turn a goal into a validated plan over the registered agents. Runs and charges nothing.
- * Body: { goal }
+ * Turn a goal into a validated, priced plan over the registered agents. Runs and charges nothing.
+ * Body: { goal }  ->  { feasible: true, planId, steps, totalUsd, totalWei } or { feasible: false, reason }
  */
 router.post('/plan', async (req, res) => {
     try {
-        const plan = await planGoal(checkGoal(req.body?.goal));
-        res.json({ success: true, data: plan });
+        res.json({ success: true, data: await GoalService.createPlan(req.body?.goal) });
+    } catch (error: unknown) {
+        planError(res, error);
+    }
+});
+
+/**
+ * POST /api/orchestrator/plans/remove-step
+ * Body: { planId, stepId }  ->  the new plan (a removed step's dependents are rewired or removed)
+ */
+router.post('/plans/remove-step', async (req, res) => {
+    try {
+        res.json({ success: true, data: await GoalService.removeStep(req.body?.planId, req.body?.stepId) });
+    } catch (error: unknown) {
+        planError(res, error);
+    }
+});
+
+/**
+ * POST /api/orchestrator/plans/approve
+ * Price the plan again from the registry and get the one EIP-712 voucher that covers it.
+ * Body: { planId, userWallet, channelId }
+ */
+router.post('/plans/approve', async (req, res) => {
+    try {
+        const { planId, userWallet, channelId } = req.body ?? {};
+        if (typeof userWallet !== 'string' || typeof channelId !== 'string') {
+            return res.status(400).json({ success: false, error: 'Missing required fields: planId, userWallet, channelId' });
+        }
+        res.json({ success: true, data: await GoalService.approve(planId, userWallet, channelId) });
+    } catch (error: unknown) {
+        planError(res, error);
+    }
+});
+
+/**
+ * POST /api/orchestrator/plans/run
+ * Run the approved plan. Steps, agents and prices come from the stored approval, never the client.
+ * Body: { approvalId, userWallet, voucher: { cumulativeAmount, signature } }
+ */
+router.post('/plans/run', async (req, res) => {
+    try {
+        const { approvalId, userWallet, voucher } = req.body ?? {};
+        if (typeof userWallet !== 'string') return res.status(400).json({ success: false, error: 'Missing required field: userWallet' });
+        res.json({ success: true, data: await GoalService.run(approvalId, userWallet, voucher as VoucherInput) });
     } catch (error: unknown) {
         planError(res, error);
     }

@@ -1,6 +1,6 @@
 import { Interface, getAddress, toBeHex } from 'ethers';
 import { api } from './api';
-import type { PlatformConfig, WorkflowQuote, WorkflowStep, WorkflowResult } from '../types';
+import type { GoalPlan, GoalQuote, PlatformConfig, RunGoalRequest, WorkflowQuote, WorkflowStep, WorkflowResult } from '../types';
 
 // Mirrors contracts/src/PaymentChannel.sol
 const channelInterface = new Interface([
@@ -154,6 +154,28 @@ export async function runPaidWorkflow(
         voucher: { cumulativeAmount: quote.cumulativeAmount, signature },
     });
     return response.data.data;
+}
+
+/**
+ * Approve a plan, check that its voucher is for exactly the total on screen, and sign it.
+ * One signature covers the whole plan.
+ */
+export async function approvePlan(
+    address: string,
+    channelId: string,
+    plan: GoalPlan,
+    onQuote?: (quote: GoalQuote) => void
+): Promise<RunGoalRequest> {
+    const cfg = await getPlatformConfig();
+    await ensureChain(cfg);
+    const quote = (await api.approvePlan({ planId: plan.planId, userWallet: address, channelId })).data.data;
+    validateQuote(quote, cfg, channelId);
+    if (BigInt(quote.amount) !== BigInt(plan.totalWei)) {
+        throw new Error('Refusing to sign payment voucher: the price is not the total you approved');
+    }
+    onQuote?.(quote);
+    const signature = await signVoucher(address, quote);
+    return { approvalId: quote.approvalId, userWallet: address, voucher: { cumulativeAmount: quote.cumulativeAmount, signature } };
 }
 
 /** Gas-free close request; the keeper submits the latest voucher on-chain. */

@@ -197,6 +197,16 @@ export async function initDatabase() {
             )
         `;
 
+        // Orchestrator plans and approvals (server-side, so clients can't alter them)
+        await sql`
+            CREATE TABLE IF NOT EXISTS orchestrator_records (
+                id VARCHAR(64) PRIMARY KEY,
+                kind VARCHAR(20) NOT NULL,
+                payload JSONB NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+        `;
+
         console.log('[Database] Schema initialized successfully');
     } catch (error) {
         console.error('[Database] Error initializing schema:', error);

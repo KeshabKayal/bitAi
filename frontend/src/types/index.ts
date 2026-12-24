@@ -154,6 +154,47 @@ export interface WorkflowResult {
   error?: string;
 }
 
+// Goal orchestrator: goal -> plan -> approval -> paid run
+export interface GoalPlanStep {
+  id: string;
+  service: ServiceType;
+  input: { from: string; value?: string }; // "user" (text from the goal) or an earlier step id
+  targetLanguage?: string;
+  agentWallet: string;
+  priceUsd: number;
+  priceWei: string;
+}
+
+export interface GoalPlan {
+  feasible: true;
+  planId: string;
+  goal: string;
+  steps: GoalPlanStep[];
+  totalUsd: number;
+  totalWei: string;
+}
+
+export interface InfeasibleGoal {
+  feasible: false;
+  reason: string;
+}
+
+export interface GoalQuote extends WorkflowQuote {
+  approvalId: string;
+}
+
+export interface GoalPlanResponse {
+  success: boolean;
+  data: GoalPlan | InfeasibleGoal;
+  error?: string;
+}
+
+export interface RunGoalRequest {
+  approvalId: string;
+  userWallet: string;
+  voucher: VoucherPayload;
+}
+
 export interface ExecuteWorkflowResponse {
   success: boolean;
   data: WorkflowResult;
