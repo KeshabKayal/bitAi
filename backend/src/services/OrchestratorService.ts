@@ -15,6 +15,7 @@ export interface WorkflowStep {
 export interface WorkflowResult {
     success: boolean;
     steps: StepResult[];
+    finalOutput?: string;       // planned runs: the last outputs combined into one text
     totalCost: number;
     totalDuration: number;
     charged?: boolean;          // false when a demo response made the run free
@@ -45,6 +46,8 @@ export interface StepResult {
     metrics?: ContributionMetrics;
     demo?: boolean;       // DEMO_MODE fallback (Gemini unavailable); not charged
     demoReason?: string;
+    attempts?: number;       // 1 = worked first time
+    fallbackFrom?: string;   // the approved agent, when another one had to do the step
 }
 
 export interface VoucherInput {

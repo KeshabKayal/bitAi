@@ -45,7 +45,7 @@ function PlanReview({ plan, busy, onRemove }: { plan: GoalPlan; busy: boolean; o
                   {step.targetLanguage && <span className="text-gray-400 font-normal"> to {step.targetLanguage}</span>}
                 </div>
                 <div className="text-sm text-gray-400 break-words">{inputLabel(step, plan)}</div>
-                <div className="text-xs text-gray-500 font-mono">Agent {step.agentWallet.slice(0, 10)}...{step.agentWallet.slice(-6)}</div>
+                <div className="text-xs text-gray-500 font-mono">Agent {step.agentWallet.slice(0, 10)}...{step.agentWallet.slice(-6)}{step.fallbacks.length > 0 && ` (+${step.fallbacks.length} fallback at the same price or less)`}</div>
               </div>
             </div>
             <div className="flex items-center gap-3 shrink-0">
@@ -84,9 +84,20 @@ function RunResult({ result }: { result: WorkflowResult }) {
         {result.success ? 'Done' : 'The run failed'}
       </h2>
       {!result.success && <p className="text-red-300">{result.error} (not charged)</p>}
+      {result.finalOutput && (
+        <div className="rounded-xl p-4 bg-emerald-500/5 border border-emerald-500/20">
+          <div className="text-sm font-semibold text-emerald-300 mb-2">Result</div>
+          <div className="text-gray-100 whitespace-pre-wrap max-h-96 overflow-y-auto">{result.finalOutput}</div>
+        </div>
+      )}
+      <h3 className="text-sm font-semibold text-gray-300">Output of each step</h3>
       {result.steps.map((step) => (
         <div key={step.step} className="glass rounded-xl p-4">
-          <div className="text-sm text-gray-400 mb-2">Step {step.step}: {serviceName(step.serviceType)} ({(step.duration / 1000).toFixed(1)}s)</div>
+          <div className="text-sm text-gray-400 mb-2">
+            Step {step.step}: {serviceName(step.serviceType)} ({(step.duration / 1000).toFixed(1)}s)
+            {step.fallbackFrom && <span className="text-amber-300"> done by a fallback agent, same price</span>}
+            {!step.fallbackFrom && (step.attempts ?? 1) > 1 && <span className="text-amber-300"> worked on the second try</span>}
+          </div>
           {step.demo && <DemoBadge reason={step.demoReason} />}
           <div className="text-sm text-gray-200 whitespace-pre-wrap max-h-60 overflow-y-auto">{outputText(step.output)}</div>
         </div>

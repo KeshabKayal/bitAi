@@ -20,6 +20,9 @@ export const config = {
     // Python agent server (gunicorn on localhost inside the same container)
     agentServerUrl: process.env.AGENT_SERVER_URL || 'http://127.0.0.1:5001',
 
+    // Longest one attempt of a planned step may take
+    stepTimeoutMs: parseInt(process.env.STEP_TIMEOUT_MS || '60000', 10),
+
     // When true, a Gemini outage on summarizer/translation returns a flagged, free
     // fallback response instead of an error. Never used for any other failure.
     demoMode: process.env.DEMO_MODE === 'true',

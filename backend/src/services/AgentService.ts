@@ -21,6 +21,22 @@ export interface ExecutionResult {
     demoReason?: string;
 }
 
+/**
+ * A failure worth retrying: agent server unreachable or slow, a 429/5xx, or the model being
+ * unavailable. Everything else (bad URL, empty text...) would fail the same way again.
+ */
+export class TemporaryAgentError extends Error {
+    constructor(message: string, readonly demo?: ExecutionResult) {
+        super(message);
+    }
+}
+
+export interface ExecuteOptions {
+    signal?: AbortSignal;
+    /** false: report a Gemini outage as a TemporaryAgentError (carrying the demo response, if any) */
+    allowDemo?: boolean;
+}
+
 function agentErrorMessage(output: unknown): string {
     if (typeof output === 'string' && output) return output;
     if (output && typeof output === 'object' && typeof (output as { error?: unknown }).error === 'string') {
@@ -151,7 +167,8 @@ export class AgentService {
     static async execute(
         wallet: string,
         serviceType: string,
-        input: unknown
+        input: unknown,
+        options: ExecuteOptions = {}
     ): Promise<ExecutionResult> {
         await this.ensureCacheInitialized();
 
@@ -248,11 +265,12 @@ export class AgentService {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ service_type: serviceType, input: processedInput }),
-                signal: AbortSignal.timeout(120_000),
+                signal: options.signal ?? AbortSignal.timeout(120_000),
             });
         } catch (error) {
+            if (options.signal?.aborted) throw new TemporaryAgentError('The agent took too long or the run was stopped');
             console.error(`[Agent] Agent server unreachable at ${agentServerUrl}:`, error);
-            throw new Error('Agent server is unreachable');
+            throw new TemporaryAgentError('Agent server is unreachable');
         }
 
         const result = await response.json().catch(() => ({})) as {
@@ -270,11 +288,17 @@ export class AgentService {
             output = result.output;
         } else if (result.error_type === 'llm_unavailable' && config.demoMode && DemoService.supports(serviceType)) {
             const demo = DemoService.respond(serviceType, processedInput);
+            if (options.allowDemo === false) {
+                throw new TemporaryAgentError(result.error || 'The AI model is unavailable', {
+                    success: true, output: demo.output, cost: 0, duration: Date.now() - startTime, demo: true, demoReason: demo.reason,
+                });
+            }
             output = demo.output;
             demoReason = demo.reason;
             console.warn(`[Agent] DEMO_MODE fallback for ${serviceType}: Gemini unavailable`);
         } else {
-            throw new Error(result.error || `Agent server returned ${response.status}`);
+            const message = result.error || `Agent server returned ${response.status}`;
+            throw response.status === 429 || response.status >= 500 ? new TemporaryAgentError(message) : new Error(message);
         }
 
         const duration = Date.now() - startTime;

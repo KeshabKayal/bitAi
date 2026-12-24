@@ -1,6 +1,7 @@
+import { Agent } from '../types';
 import { ChannelService } from './ChannelService';
 import { OrchestratorService, VoucherInput, WorkflowResult } from './OrchestratorService';
-import { ApprovedStep, ExecuteFn, executePlan } from './PlanExecutor';
+import { ApprovedStep, combineOutputs, ExecuteFn, ExecutorOptions, executePlan } from './PlanExecutor';
 import { availableServices, checkGoal, ModelCaller, PlannedServiceStep, planGoal, ServiceMap, validatePlan } from './PlannerService';
 import { PlanStore } from './PlanStore';
 
@@ -30,6 +31,20 @@ export interface PlanView {
 }
 
 const total = (steps: ApprovedStep[]) => steps.reduce((sum, s) => sum + BigInt(s.priceWei), 0n);
+
+function costsAtMost(agent: Agent, service: string, maxWei: bigint): boolean {
+    try {
+        return OrchestratorService.priceFor(agent, service).priceWei <= maxWei;
+    } catch {
+        return false;
+    }
+}
+
+/** Approved fallbacks that are still active and still cost no more than the approved price. */
+async function usableFallbacks(step: ApprovedStep): Promise<string[]> {
+    const ranked = await OrchestratorService.rankAgents(step.service);
+    return step.fallbacks.filter((w) => ranked.some((a) => a.wallet === w && costsAtMost(a, step.service, BigInt(step.priceWei))));
+}
 
 /**
  * Take a step out. Steps that used its output take its input instead when the kinds fit
@@ -77,10 +92,12 @@ export class GoalService {
     private static async storePlan(goal: string, steps: PlannedServiceStep[]): Promise<PlanView> {
         const priced: ApprovedStep[] = [];
         for (const { id, service, input, targetLanguage } of steps) {
-            const agent = (await OrchestratorService.rankAgents(service))[0];
+            const [agent, ...others] = await OrchestratorService.rankAgents(service);
             if (!agent) throw new Error(`No agents available for ${service}`);
             const { priceUsd, priceWei } = OrchestratorService.priceFor(agent, service);
-            priced.push({ id, service, input, targetLanguage, agentWallet: agent.wallet, priceUsd, priceWei: priceWei.toString() });
+            // Fallbacks are fixed now, with the plan
+            const fallbacks = others.filter((a) => costsAtMost(a, service, priceWei)).map((a) => a.wallet);
+            priced.push({ id, service, input, targetLanguage, agentWallet: agent.wallet, fallbacks, priceUsd, priceWei: priceWei.toString() });
         }
         const planId = await PlanStore.save('plan', { goal, steps: priced } satisfies StoredPlan);
         return this.view(planId, goal, priced);
@@ -125,15 +142,21 @@ export class GoalService {
     }
 
     /** Run exactly the approved plan. The client sends the approval id and the signed voucher only. */
-    static async run(approvalId: unknown, payer: string, voucher: VoucherInput | undefined, execute?: ExecuteFn): Promise<WorkflowResult> {
+    static async run(approvalId: unknown, payer: string, voucher: VoucherInput | undefined, execute?: ExecuteFn, options?: ExecutorOptions): Promise<WorkflowResult> {
         const approval = await PlanStore.load<Approval>('approval', approvalId);
         if (approval.payer.toLowerCase() !== String(payer).toLowerCase()) throw new Error('This plan was approved by a different wallet');
-        return OrchestratorService.runPaid(approval.payer, approval.channelId, voucher, async () => ({
-            totalWei: await this.recalculate(approval.steps),
-            run: (results) => executePlan(approval.steps, results, { execute, makeResult: OrchestratorService.stepResult.bind(OrchestratorService) }),
-            payments: (results) => approval.steps.map((s, i) => ({
-                agentWallet: results[i].agentWallet, amount: BigInt(s.priceWei), serviceType: s.service,
-            })),
-        }));
+        const result = await OrchestratorService.runPaid(approval.payer, approval.channelId, voucher, async () => {
+            const totalWei = await this.recalculate(approval.steps);
+            for (const step of approval.steps) step.fallbacks = await usableFallbacks(step);
+            return {
+                totalWei,
+                run: (results) => executePlan(approval.steps, results, { execute, ...options }),
+                payments: (results) => approval.steps.map((s, i) => ({
+                    agentWallet: results[i].agentWallet, amount: BigInt(s.priceWei), serviceType: s.service,
+                })),
+            };
+        });
+        if (result.success) result.finalOutput = combineOutputs(approval.steps, result.steps);
+        return result;
     }
 }

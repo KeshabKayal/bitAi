@@ -81,6 +81,8 @@ export interface WorkflowStepResult {
   duration: number;
   demo?: boolean;       // DEMO_MODE fallback because Gemini was unavailable (not charged)
   demoReason?: string;
+  attempts?: number;        // more than 1: the step was retried
+  fallbackFrom?: string;    // the approved agent, when another one did the step
 }
 
 export interface VoucherPayload {
@@ -136,6 +138,7 @@ export interface PlatformConfig {
 export interface WorkflowResult {
   success: boolean;
   steps: WorkflowStepResult[];
+  finalOutput?: string;       // goal runs: the final outputs combined
   totalCost: number;
   totalDuration: number;
   charged?: boolean;          // false when a demo response made the run free
@@ -161,6 +164,7 @@ export interface GoalPlanStep {
   input: { from: string; value?: string }; // "user" (text from the goal) or an earlier step id
   targetLanguage?: string;
   agentWallet: string;
+  fallbacks: string[]; // used only if this agent fails; never cost more
   priceUsd: number;
   priceWei: string;
 }
