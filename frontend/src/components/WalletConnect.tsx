@@ -49,8 +49,9 @@ export function WalletConnect({ wallet, connectWallet, disconnectWallet, refresh
         if (!wallet.address) return;
         setOpeningChannel(true);
         try {
-            toast('Confirm the deposit in your wallet. This is the only transaction until you close.', { icon: '\u23f3' });
-            await openChannel(wallet.address, CHANNEL_DEPOSIT_WEI);
+            await openChannel(wallet.address, CHANNEL_DEPOSIT_WEI, () => {
+                toast('Confirm the deposit in your wallet. This is the only transaction until you close.', { icon: '\u23f3' });
+            });
             toast.success('Channel opened');
             refreshBalance();
         } catch (error) {

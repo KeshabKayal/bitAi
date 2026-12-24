@@ -62,18 +62,25 @@ async function waitForReceipt(txHash: string, timeoutMs = 120_000): Promise<{ st
     throw new Error('Timed out waiting for the transaction to be mined');
 }
 
-async function sendContractTx(from: string, cfg: PlatformConfig, data: string, valueWei = 0n): Promise<string> {
+/** onWalletRequest runs once the transaction request has really gone to the wallet. */
+async function sendContractTx(from: string, cfg: PlatformConfig, data: string, valueWei = 0n, onWalletRequest?: () => void): Promise<string> {
     await ensureChain(cfg);
-    const txHash = (await ethereum().request({
+    const request = ethereum().request({
         method: 'eth_sendTransaction',
         params: [{ from, to: cfg.channelContract, data, value: toBeHex(valueWei) }],
-    })) as string;
+    });
+    onWalletRequest?.();
+    const txHash = (await request) as string;
     await waitForReceipt(txHash);
     return txHash;
 }
 
-/** One on-chain transaction: deposit into the contract. Then the backend registers it. */
-export async function openChannel(address: string, depositWei: bigint): Promise<string> {
+/**
+ * One on-chain transaction: deposit into the contract. Then the backend registers it.
+ * If opening is refused (payments off, platform wallet, wrong chain), the wallet is never asked
+ * and onWalletRequest is not called.
+ */
+export async function openChannel(address: string, depositWei: bigint, onWalletRequest?: () => void): Promise<string> {
     const cfg = await getPlatformConfig();
     if (!cfg.paymentsEnabled) throw new Error('Payments are disabled: the backend has no channel contract configured');
     if (cfg.platformWallet && getAddress(cfg.platformWallet) === getAddress(address)) {
@@ -81,7 +88,7 @@ export async function openChannel(address: string, depositWei: bigint): Promise<
         throw new Error('This wallet is the platform (payee) wallet. Switch to a different account to open a channel.');
     }
     const data = channelInterface.encodeFunctionData('open', [cfg.channelDurationSeconds]);
-    const txHash = await sendContractTx(address, cfg, data, depositWei);
+    const txHash = await sendContractTx(address, cfg, data, depositWei, onWalletRequest);
     await api.fundWalletChannel(address, { txHash });
     return txHash;
 }
