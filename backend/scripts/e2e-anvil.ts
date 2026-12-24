@@ -94,6 +94,33 @@ async function goalChecks(user: ethers.Wallet, channelId: string) {
         check('planned run is charged exactly its total', run.result?.charged === true && charged === expected, `${charged} wei`);
     }
 
+    // Close the browser after the second step: the run must finish, be charged and be saved
+    const again = (await api('POST', '/api/orchestrator/plan', { goal })).json.data;
+    const q2 = (await api('POST', '/api/orchestrator/plans/approve', { planId: again.planId, userWallet: user.address, channelId })).json.data;
+    const s2 = await user.signTypedData(q2.typedData.domain, q2.typedData.types, q2.typedData.message);
+    const beforeLeaving = BigInt((await channel()).balanceB);
+    const leave = new AbortController();
+    const res = await fetch(`${API}/api/orchestrator/plans/run`, {
+        method: 'POST', signal: leave.signal,
+        headers: { 'Content-Type': 'application/json', Accept: 'application/x-ndjson' },
+        body: JSON.stringify({ approvalId: q2.approvalId, userWallet: user.address, voucher: { cumulativeAmount: q2.cumulativeAmount, signature: s2 } }),
+    });
+    let text = '';
+    for await (const chunk of res.body as any) {
+        text += Buffer.from(chunk).toString();
+        if (text.split('\n').some((l) => l.includes('"step":2,"state":"done"'))) break;
+    }
+    leave.abort();
+    let saved: any;
+    for (let i = 0; i < 90 && saved?.status !== 'finished'; i++) {
+        saved = (await api('GET', `/api/orchestrator/plans/runs/${q2.approvalId}`)).json.data;
+        await new Promise((r) => setTimeout(r, 1500));
+    }
+    const paid = BigInt((await channel()).balanceB) - beforeLeaving;
+    check('disconnecting after step 2: the run finishes and its result is saved', saved?.result?.success && saved.result.steps.length === 3,
+        `left early: ${!text.includes('"type":"result"')} ${saved?.result?.error ?? ''}`);
+    if (!saved?.result?.steps?.some((s: any) => s.demo)) check('disconnecting after step 2: charged in full', paid === expected, `${paid} wei`);
+
     const french = (await api('POST', '/api/orchestrator/plan', { goal: 'Translate https://example.com to French' })).json;
     check('a goal the agents cannot do is refused with a reason', french.success && french.data.feasible === false && french.data.reason.length > 0, french.data?.reason);
 

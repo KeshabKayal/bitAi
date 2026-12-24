@@ -223,11 +223,21 @@ With `Accept: application/x-ndjson` the reply is streamed, one JSON object per l
 ```
 
 States: `running`, `retrying`, `fallback`, `done`, `failed`, `stopped`. The last line is `result` or `error`; `ping`
-lines keep the connection open. If the client disconnects before the run is finished, it stops and is not charged.
+lines keep the connection open.
+
+Once the voucher is verified and the first step starts, the run no longer depends on the client: if it disconnects, the
+run finishes and is charged by the same rule. Each approval can be started once.
+
+### `GET /api/orchestrator/plans/runs/:id`
+
+A started run, by its `approvalId`: `{ "id", "goal", "status": "running" | "finished", "steps", "progress": [...], "result" }`.
+`progress` holds the latest event of each step; `result` is there once finished. Kept for 7 days after the last update (in
+memory mode, until the server restarts). The id is the only key to the outputs, so treat it as a secret. 404 if the run was
+never started. If the server stopped during a run, it is reported as finished with an error and without `charged`.
 
 ### `GET /api/orchestrator/trial` and `POST /api/orchestrator/trial`
 
-The free trial. `GET` returns `{ "available", "runsLeft", "limits" }` for this visitor. `POST` with `{ "goal" }` plans and
+The free trial. It stops if the visitor disconnects. `GET` returns `{ "available", "runsLeft", "limits" }` for this visitor. `POST` with `{ "goal" }` plans and
 runs it with no wallet and no payment, streaming like `/plans/run` with a `{ "type": "plan", "steps": [...] }` line first.
 
 Limits: 300 characters, 3 steps, 6000 characters of input per agent, 2 runs per visitor and 30 in total per UTC day. Runs

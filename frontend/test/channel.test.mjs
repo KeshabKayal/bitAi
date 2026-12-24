@@ -73,6 +73,23 @@ test('"Confirm the deposit" is not announced when opening is refused', async () 
   }
 });
 
+test('a saved run is followed through network errors until it is finished', async () => {
+  const { followRun } = await vite.ssrLoadModule('/src/services/saved-run.ts');
+  const replies = [
+    () => ({ data: { data: { status: 'running', progress: [] } } }),
+    () => { throw new Error('Network Error'); },
+    () => ({ data: { data: { status: 'finished', result: { success: true } } } }),
+  ];
+  api.getRun = async () => replies.shift()();
+  const seen = [];
+  const run = await followRun('id', (r) => seen.push(r.status), new AbortController().signal, 1);
+  assert.deepEqual(seen, ['running', 'finished']);
+  assert.equal(run.result.success, true);
+
+  api.getRun = async () => { throw Object.assign(new Error('404'), { response: { status: 404 } }); };
+  assert.equal(await followRun('id', () => assert.fail(), new AbortController().signal, 1), null);
+});
+
 function quoteFor(amount, priceWei = amount) {
   return {
     approvalId: 'a'.repeat(32), previousAmount: '0', amount, cumulativeAmount: amount,

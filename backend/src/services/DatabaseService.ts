@@ -207,6 +207,17 @@ export async function initDatabase() {
             )
         `;
 
+        // Paid goal runs and their results. TEXT, not JSONB: page text may hold characters JSONB refuses
+        await sql`
+            CREATE TABLE IF NOT EXISTS goal_runs (
+                id VARCHAR(64) PRIMARY KEY,
+                status VARCHAR(20) NOT NULL,
+                data TEXT NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+        `;
+
         // Free trial usage per UTC day: one row per visitor (hashed IP) and one for everybody
         await sql`
             CREATE TABLE IF NOT EXISTS guest_trial_usage (

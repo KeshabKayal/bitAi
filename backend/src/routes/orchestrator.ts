@@ -3,6 +3,7 @@ import { OrchestratorService, VoucherInput, WorkflowResult, WorkflowStep } from 
 import { GoalService } from '../services/GoalService';
 import { ExecutorOptions, StepEvent } from '../services/PlanExecutor';
 import { GuestTrialService, TRIAL_LIMITS, TrialLimitError } from '../services/GuestTrialService';
+import { loadRun } from '../services/RunStore';
 import { checkGoal, InvalidPlanError } from '../services/PlannerService';
 
 const router = Router();
@@ -63,8 +64,8 @@ type RunLine = StepEvent | { type: 'plan'; steps: unknown } | { type: 'ping' } |
 
 /**
  * Answer a run. With "Accept: application/x-ndjson" the steps are streamed as they happen, one
- * JSON line per event, ending with a "result" (or "error") line; otherwise one JSON reply. If the
- * client disconnects before the run is finished, the run stops and nothing is charged.
+ * JSON line per event, ending with a "result" (or "error") line; otherwise one JSON reply.
+ * `signal` fires if the client disconnects; the free trial stops then, a paid run doesn't.
  */
 async function answerRun(req: Request, res: Response, run: (options: ExecutorOptions, write: (line: RunLine) => void) => Promise<WorkflowResult>): Promise<void> {
     const gone = new AbortController();
@@ -98,12 +99,31 @@ async function answerRun(req: Request, res: Response, run: (options: ExecutorOpt
 /**
  * POST /api/orchestrator/plans/run
  * Run the approved plan. Steps, agents and prices come from the stored approval, never the client.
+ * Once started it finishes and is charged by the normal rule even if the client disconnects;
+ * GET /plans/runs/:approvalId returns the progress and the saved result.
  * Body: { approvalId, userWallet, voucher: { cumulativeAmount, signature } }
  */
 router.post('/plans/run', async (req, res) => {
     const { approvalId, userWallet, voucher } = req.body ?? {};
     if (typeof userWallet !== 'string') return res.status(400).json({ success: false, error: 'Missing required field: userWallet' });
-    await answerRun(req, res, (options) => GoalService.run(approvalId, userWallet, voucher as VoucherInput, undefined, options));
+    await answerRun(req, res, ({ onEvent }) => GoalService.run(approvalId, userWallet, voucher as VoucherInput, undefined, { onEvent }));
+});
+
+/**
+ * GET /api/orchestrator/plans/runs/:id
+ * A started paid run: its progress, then its result, kept for 7 days. The id is the approval id,
+ * which works as the key to it.
+ */
+router.get('/plans/runs/:id', async (req, res) => {
+    try {
+        const run = await loadRun(req.params.id);
+        res.set('Cache-Control', 'no-store');
+        if (!run) return res.status(404).json({ success: false, error: 'No saved run with this id' });
+        res.json({ success: true, data: run });
+    } catch (error: unknown) {
+        console.error('[Run] Could not load a run:', error instanceof Error ? error.message : error);
+        res.status(503).json({ success: false, error: 'The saved run is unavailable right now' });
+    }
 });
 
 /**

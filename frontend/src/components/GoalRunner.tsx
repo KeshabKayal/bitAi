@@ -137,7 +137,7 @@ function RunResult({ result, trial }: { result: WorkflowResult; trial: boolean }
         {result.success ? <CheckCircle2 className="w-5 h-5 text-emerald-400" /> : <AlertTriangle className="w-5 h-5 text-red-400" />}
         {result.success ? 'Done' : 'The run failed'}
       </h2>
-      {!result.success && <p className="text-red-300">{result.error} (not charged)</p>}
+      {!result.success && <p className="text-red-300">{result.error}{result.charged === false && ' (not charged)'}</p>}
       {result.finalOutput && (
         <div className="rounded-xl p-4 bg-emerald-500/5 border border-emerald-500/20">
           <div className="text-sm font-semibold text-emerald-300 mb-2">Result</div>
@@ -262,7 +262,10 @@ export function GoalRunner({ wallet, refreshBalance }: Props) {
       {plan && phase !== 'done' && (
         <>
           {phase === 'running'
-            ? <LiveRun plan={plan} progress={progress} />
+            ? <>
+                <LiveRun plan={plan} progress={progress} />
+                {!isTrial && <p className="text-sm text-gray-300">You can close this page. The run finishes on the server, and the result will be here when you come back in this browser (kept for 7 days).</p>}
+              </>
             : <PlanReview plan={plan} busy={busy} onRemove={(id) => void removeStep(id)} />}
           {isTrial ? <p className="text-sm text-emerald-300">Free trial, no payment</p> : <>
           <div className="flex flex-wrap items-center gap-3">
@@ -278,7 +281,7 @@ export function GoalRunner({ wallet, refreshBalance }: Props) {
             <Button variant="ghost" onClick={cancel} disabled={busy}>Cancel</Button>
             {paidBlocker && <span className="text-sm text-gray-400">{paidBlocker}</span>}
           </div>
-          <p className="text-xs text-gray-500">One signature covers the whole plan. If any step fails or uses a demo response, nothing is charged.</p>
+          <p className="text-xs text-gray-500">One signature covers the whole plan. Once it starts, it runs to the end and is charged even if you close this page. If any step fails or uses a demo response, nothing is charged.</p>
           </>}
         </>
       )}
@@ -286,7 +289,12 @@ export function GoalRunner({ wallet, refreshBalance }: Props) {
         <p className="glass rounded-xl p-4 flex items-center gap-3 text-gray-300"><Loader2 className="w-4 h-4 animate-spin" /> Making a plan...</p>
       )}
 
-      {result && <RunResult result={result} trial={isTrial} />}
+      {result && (
+        <>
+          <RunResult result={result} trial={isTrial} />
+          <Button variant="ghost" onClick={cancel}>Clear result</Button>
+        </>
+      )}
     </div>
   );
 }

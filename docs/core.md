@@ -62,6 +62,8 @@ User ──(1) open(): deposit, one on-chain tx───────────
 The Goal tab adds a step before (2): `GoalService` asks the planner for a plan, `PlannerService` checks it in code, and the
 approved plan is stored server-side. Its quote, voucher and charge go through the same code as a workflow
 (`OrchestratorService.runPaid`); only the step runner differs (`PlanExecutor`: parallel steps, timeout, retry, fallback).
+`RunStore` saves each run's outputs as they arrive, so a run survives the browser disconnecting. It doesn't survive the
+server process: a redeploy in the middle ends the run without committing its voucher.
 The README's "How a goal runs" and the [API reference](api-reference.md#goals) have the details.
 
 The free trial (`GuestTrialService`) shares the planner and the step runner but not the payment code.

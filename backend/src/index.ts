@@ -36,7 +36,8 @@ app.use('/api/orchestrator/workflow', rateLimit({ windowMs: 60_000, max: 10 }));
 app.use('/api/orchestrator/quote', rateLimit({ windowMs: 60_000, max: 30 }));
 app.use('/api/orchestrator/plan', rateLimit({ windowMs: 60_000, max: 10 }));
 app.use('/api/orchestrator/plans/run', rateLimit({ windowMs: 60_000, max: 10 }));
-app.use('/api/orchestrator/plans', rateLimit({ windowMs: 60_000, max: 30 }));
+app.use('/api/orchestrator/plans/runs', rateLimit({ windowMs: 60_000, max: 60 })); // polled by a returning user
+app.post(['/api/orchestrator/plans/remove-step', '/api/orchestrator/plans/approve'], rateLimit({ windowMs: 60_000, max: 30 }));
 app.use('/api/orchestrator/trial', rateLimit({ windowMs: 60_000, max: 20 }));
 app.use('/api/files', rateLimit({ windowMs: 60_000, max: 5 }));
 
@@ -106,6 +107,7 @@ async function startServer() {
     - POST /api/wallet/:address/fund-channel
     - POST /api/orchestrator/plan
     - POST /api/orchestrator/plans/{remove-step,approve,run}
+    - GET  /api/orchestrator/plans/runs/:id
     - GET/POST /api/orchestrator/trial   (free trial)
     - POST /api/orchestrator/quote
     - POST /api/orchestrator/workflow

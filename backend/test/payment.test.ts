@@ -86,7 +86,8 @@ test('a failed run or a demo response is not charged', async () => {
     });
     assert.equal(failed.success, false);
     assert.equal(failed.steps.length, 2);
-    const demo = await GoalService.run(quote.approvalId, payer.address, voucher, async (w, s, i) =>
+    const second = await approveAndSign((await planFor()).planId); // one approval is one run
+    const demo = await GoalService.run(second.quote.approvalId, payer.address, second.voucher, async (w, s, i) =>
         s === 'summarizer' ? { ...ok('First sentence.', 0), demo: true, demoReason: 'Gemini unavailable' } : fakeAgents(w, s, i));
     assert.equal(demo.success, true);
     assert.equal(demo.charged, false);

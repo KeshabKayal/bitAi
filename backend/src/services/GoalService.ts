@@ -4,6 +4,7 @@ import { OrchestratorService, VoucherInput, WorkflowResult } from './Orchestrato
 import { ApprovedStep, combineOutputs, ExecuteFn, ExecutorOptions, executePlan } from './PlanExecutor';
 import { availableServices, checkGoal, ModelCaller, PlannedServiceStep, planGoal, ServiceMap, validatePlan } from './PlannerService';
 import { PlanStore } from './PlanStore';
+import { RunRecorder } from './RunStore';
 
 /**
  * Goal -> plan -> approval -> paid run. Every amount is worked out here from the agent
@@ -153,22 +154,37 @@ export class GoalService {
         };
     }
 
-    /** Run exactly the approved plan. The client sends the approval id and the signed voucher only. */
-    static async run(approvalId: unknown, payer: string, voucher: VoucherInput | undefined, execute?: ExecuteFn, options?: ExecutorOptions): Promise<WorkflowResult> {
+    /**
+     * Run exactly the approved plan. The client sends the approval id and the signed voucher only.
+     * Once the voucher is verified and the first step starts, the run no longer depends on the
+     * client: it finishes, is charged by the normal rule, and its result is saved (RunStore).
+     */
+    static async run(approvalId: unknown, payer: string, voucher: VoucherInput | undefined, execute?: ExecuteFn, options: Omit<ExecutorOptions, 'signal'> = {}): Promise<WorkflowResult> {
         const approval = await PlanStore.load<Approval>('approval', approvalId);
         if (approval.payer.toLowerCase() !== String(payer).toLowerCase()) throw new Error('This plan was approved by a different wallet');
+        let recorder: RunRecorder | undefined;
         const result = await OrchestratorService.runPaid(approval.payer, approval.channelId, voucher, async () => {
             const totalWei = await this.recalculate(approval.steps);
             for (const step of approval.steps) step.fallbacks = await usableFallbacks(step);
             return {
                 totalWei,
-                run: (results) => executePlan(approval.steps, results, { execute, ...options }),
+                run: async (results) => {
+                    const record = await RunRecorder.start(approvalId as string, approval.goal, approval.steps);
+                    recorder = record;
+                    await executePlan(approval.steps, results, {
+                        execute,
+                        ...options,
+                        onEvent: (event) => { record.event(event); options.onEvent?.(event); },
+                    });
+                    await record.saved(); // never charge for outputs the user couldn't come back to
+                },
                 payments: (results) => approval.steps.map((s, i) => ({
                     agentWallet: results[i].agentWallet, amount: BigInt(s.priceWei), serviceType: s.service,
                 })),
             };
         });
         if (result.success) result.finalOutput = combineOutputs(approval.steps, result.steps);
+        await recorder?.finish(result);
         return result;
     }
 }

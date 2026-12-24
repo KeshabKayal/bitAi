@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'react-hot-toast';
 import { api } from '../services/api';
 import { approvePlan, formatWei } from '../services/channel';
-import type { GoalPlan, StepEvent, TrialStatus, WalletState, WorkflowResult } from '../types';
+import { followRun, lastRun } from '../services/saved-run';
+import type { GoalPlan, SavedRun, StepEvent, TrialStatus, WalletState, WorkflowResult } from '../types';
 
 export type GoalPhase = 'idle' | 'planning' | 'review' | 'signing' | 'running' | 'done';
 
@@ -42,9 +43,43 @@ export function useGoal(wallet: WalletState, refreshBalance: () => Promise<void>
     }, [guest, loadTrial]);
 
     const onStep = (event: StepEvent) =>
-        setProgress((prev) => ({ ...prev, [event.id]: { ...event, startedAt: prev[event.id]?.startedAt ?? Date.now() } }));
+        setProgress((prev) => ({ ...prev, [event.id]: { ...event, startedAt: prev[event.id]?.startedAt ?? Date.now() - event.elapsedMs } }));
+
+    const following = useRef<AbortController | null>(null);
+
+    const showRun = useCallback((run: SavedRun) => {
+        setPlan({
+            feasible: true,
+            planId: run.id,
+            goal: run.goal,
+            steps: run.steps,
+            totalUsd: run.steps.reduce((sum, s) => sum + s.priceUsd, 0),
+            totalWei: run.steps.reduce((sum, s) => sum + BigInt(s.priceWei), 0n).toString(),
+        });
+        setProgress(Object.fromEntries(run.progress.map((e) => [e.id, { ...e, startedAt: Date.now() - e.elapsedMs }])));
+        setResult(run.result ?? null);
+        setPhase(run.status === 'running' ? 'running' : 'done');
+    }, []);
+
+    /** Watch a run on the server. false: the server doesn't know it. */
+    const follow = useCallback(async (id: string): Promise<boolean> => {
+        following.current?.abort();
+        const controller = new AbortController();
+        following.current = controller;
+        const run = await followRun(id, showRun, controller.signal);
+        return run !== null || controller.signal.aborted;
+    }, [showRun]);
+
+    // Coming back after closing the page during a paid run
+    useEffect(() => {
+        const id = lastRun.get();
+        if (id) void follow(id).then((known) => { if (!known) lastRun.clear(); });
+        return () => following.current?.abort();
+    }, [follow]);
 
     const reset = () => {
+        following.current?.abort();
+        lastRun.clear();
         setPhase('idle');
         setPlan(null);
         setInfeasible(null);
@@ -87,17 +122,26 @@ export function useGoal(wallet: WalletState, refreshBalance: () => Promise<void>
         if (!plan || !wallet.address || !channel) return;
         setError(null);
         setPhase('signing');
+        let runId: string | null = null;
         try {
             const request = await approvePlan(wallet.address, channel.channelId, plan, (quote) => {
                 toast(`Sign one voucher for ${formatWei(quote.amount)} ETH in your wallet (no gas)`, { icon: '✍️' });
             });
             setProgress({});
             setPhase('running');
+            runId = request.approvalId;
+            lastRun.set(runId); // before starting: from here on the run doesn't need this page
             const run = await api.runPlan(request, onStep);
             setResult(run);
             setPhase('done');
             void refreshBalance();
         } catch (err) {
+            // The connection dropped: if the run had started, it goes on, so follow it instead
+            if (runId && (await follow(runId))) {
+                void refreshBalance();
+                return;
+            }
+            lastRun.clear();
             setError(errorText(err, 'The run failed'));
             setPhase('review');
         }

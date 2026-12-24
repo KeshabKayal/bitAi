@@ -12,6 +12,7 @@ import json
 import os
 import re
 import sys
+import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
@@ -25,6 +26,7 @@ class FakeLLM:
         self.label = label
 
     def invoke(self, prompt):
+        time.sleep(float(os.getenv("FAKE_LLM_DELAY", "0")))  # seconds, to test slow runs
         text = prompt.rsplit("<untrusted_text>", 1)[-1].split("</untrusted_text>", 1)[0].strip()
         last_line = (text.splitlines() or [""])[-1][:120]
         return AIMessage(content=[{"type": "text", "text": f"[{self.label}] {last_line}", "extras": {"signature": "c2ln"}}])

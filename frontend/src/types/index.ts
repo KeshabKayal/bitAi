@@ -212,6 +212,16 @@ export interface TrialStatus {
   limits: { goalLength: number; runsPerVisitor: number; runsTotal: number };
 }
 
+/** A started paid run, kept on the server for 7 days; its id is the approval id */
+export interface SavedRun {
+  id: string;
+  goal: string;
+  status: 'running' | 'finished';
+  steps: GoalPlanStep[];
+  progress: StepEvent[];
+  result?: WorkflowResult;
+}
+
 export interface RunGoalRequest {
   approvalId: string;
   userWallet: string;

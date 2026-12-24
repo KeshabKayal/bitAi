@@ -93,8 +93,10 @@ Steps 2–4 repeat for every task without touching the chain. Only steps 1 and 5
 3. **Run.** Each step starts as soon as its input is ready, so independent steps run in parallel. An attempt is limited to
    `STEP_TIMEOUT_MS` (90 s). Temporary errors (timeout, agent server down, 429/5xx, model unavailable) get one retry, then
    other agents for the same service that were fixed with the plan and cost no more. Steps are streamed to the browser with
-   their state, elapsed time and output. If the browser disconnects before the end, the run stops.
-4. **Charge.** The voucher counts only if every step gave a real result. A failed, stopped or demo run is free. A fallback
+   their state, elapsed time and output. Once started, the run doesn't need the browser: close the page and it finishes on the
+   server, and the result is there when you come back in the same browser (kept for 7 days).
+4. **Charge.** The voucher counts only if every step gave a real result. Closing the page changes nothing: the outputs
+   are saved before the voucher is committed. A failed or demo run is free. A fallback
    agent doesn't change the price: the voucher was signed for the approved total.
 
 Page text and agent outputs are only ever passed on as data. The steps, agents, prices and languages come from the approved plan, and the prompts

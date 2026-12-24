@@ -16,6 +16,7 @@ import type {
   GoalPlanStep,
   GoalQuote,
   RunGoalRequest,
+  SavedRun,
   StepEvent,
   TrialStatus,
   WorkflowResult,
@@ -82,7 +83,7 @@ async function streamRun(
     if (done) break;
   }
   handle(buffer);
-  if (!result) throw new Error('The connection was lost before the run finished, so it was stopped.');
+  if (!result) throw new Error('The connection was lost before the run finished, so its result is unknown.');
   return result;
 }
 
@@ -174,6 +175,13 @@ export const api = {
    */
   runPlan: (data: RunGoalRequest, onStep: (event: StepEvent) => void): Promise<WorkflowResult> =>
     streamRun('/api/orchestrator/plans/run', data, onStep),
+
+  /**
+   * A started paid run: progress so far, or the saved result
+   * GET /api/orchestrator/plans/runs/:id
+   */
+  getRun: (id: string): Promise<AxiosResponse<{ success: boolean; data: SavedRun }>> =>
+    axios.get(`${API_BASE}/api/orchestrator/plans/runs/${id}`),
 
   /**
    * Free trial: availability and runs left today
