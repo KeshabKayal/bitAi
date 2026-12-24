@@ -3,6 +3,7 @@ import { OrchestratorService, VoucherInput, WorkflowResult, WorkflowStep } from 
 import { GoalService } from '../services/GoalService';
 import { ExecutorOptions, StepEvent } from '../services/PlanExecutor';
 import { GuestTrialService, TRIAL_LIMITS, TrialLimitError } from '../services/GuestTrialService';
+import { PlanCountError, PlanLimitError } from '../services/PlanLimit';
 import { loadRun } from '../services/RunStore';
 import { checkGoal, InvalidPlanError } from '../services/PlannerService';
 
@@ -12,7 +13,8 @@ const router = Router();
 function planError(res: Response, error: unknown): void {
     const invalid = error instanceof InvalidPlanError;
     const message = error instanceof Error ? error.message : 'Planning failed';
-    res.status(invalid ? 422 : 400).json({
+    const status = invalid ? 422 : error instanceof PlanLimitError ? 429 : error instanceof PlanCountError ? 503 : 400;
+    res.status(status).json({
         success: false,
         error: invalid ? `No valid plan could be made for this goal (${message}). Try rephrasing it.` : message,
     });

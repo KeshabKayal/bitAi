@@ -195,6 +195,8 @@ signature; steps, agents and amounts always come from the server.
 ```
 
 If the agents can't do the goal: `{ "feasible": false, "reason": "..." }`. If the model's plan is invalid: HTTP 422.
+HTTP 429: the day's 100 free plans (all visitors together, trial included, UTC) are used up. Every answer from the model
+counts, also an infeasible goal; an outage doesn't. HTTP 503: the count couldn't be kept, so planning is closed.
 Plans expire after an hour. Uploaded PDFs can't be used from a goal yet; use a workflow.
 
 ### `POST /api/orchestrator/plans/remove-step`

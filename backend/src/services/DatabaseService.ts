@@ -218,6 +218,14 @@ export async function initDatabase() {
             )
         `;
 
+        // Plans made per UTC day, everybody together
+        await sql`
+            CREATE TABLE IF NOT EXISTS plan_usage (
+                day DATE PRIMARY KEY,
+                plans INTEGER NOT NULL
+            )
+        `;
+
         // Free trial usage per UTC day: one row per visitor (hashed IP) and one for everybody
         await sql`
             CREATE TABLE IF NOT EXISTS guest_trial_usage (

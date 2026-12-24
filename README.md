@@ -85,7 +85,8 @@ Steps 2–4 repeat for every task without touching the chain. Only steps 1 and 5
    field, such as a price or an agent, is refused) and pass these checks in
    [`PlannerService.ts`](backend/src/services/PlannerService.ts): registered services only, compatible inputs and outputs,
    references to earlier steps only, 1–5 steps, and text or URLs copied from the goal. If the agents can't do the goal,
-   the user gets the reason instead of a plan.
+   the user gets the reason instead of a plan. Planning is free, so it is limited to 100 plans per UTC day for everybody
+   together (trial included), counted in Postgres.
 2. **Approve.** The backend assigns the cheapest agent to each step and prices it from the registry. The plan stays on the
    server, so the client only sends ids. Removing a step rewires the steps that used its output, or drops them if
    they can't work without it. Approving returns one EIP-712 voucher for the exact total; the frontend refuses to sign if

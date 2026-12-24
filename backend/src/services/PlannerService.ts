@@ -1,6 +1,7 @@
 import { config } from '../config';
 import { DataKind, SERVICE_CAPABILITIES, ServiceCapability, TargetLanguage } from '../config/agentCatalog';
 import { AgentService } from './AgentService';
+import { PlannerUnavailableError } from './PlanLimit';
 
 /**
  * Turns a goal into a plan. Gemini (via the agent server's /plan) only proposes: its reply is
@@ -145,7 +146,7 @@ export async function availableServices(): Promise<ServiceMap> {
     return map;
 }
 
-const askAgentServer: ModelCaller = async (goal, services) => {
+export const askAgentServer: ModelCaller = async (goal, services) => {
     let response: globalThis.Response;
     try {
         response = await fetch(`${config.agentServerUrl}/plan`, {
@@ -159,12 +160,15 @@ const askAgentServer: ModelCaller = async (goal, services) => {
             }),
             signal: AbortSignal.timeout(45_000),
         });
-    } catch {
-        throw new Error('The planner is unreachable; try again shortly');
+    } catch (error) {
+        // After a timeout the model may still have worked on it, so that attempt counts
+        if (error instanceof Error && error.name === 'TimeoutError') throw new Error('Planning took too long; try again shortly');
+        throw new PlannerUnavailableError('The planner is unreachable; try again shortly');
     }
-    const body = (await response.json().catch(() => ({}))) as { success?: boolean; text?: string; error?: string };
+    const body = (await response.json().catch(() => ({}))) as { success?: boolean; text?: string; error?: string; error_type?: string };
     if (!response.ok || !body.success || typeof body.text !== 'string') {
-        throw new Error(body.error || `The planner returned ${response.status}`);
+        const message = body.error || `The planner returned ${response.status}`;
+        throw body.error_type === 'llm_unavailable' ? new PlannerUnavailableError(message) : new Error(message);
     }
     return body.text;
 };

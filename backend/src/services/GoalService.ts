@@ -2,7 +2,8 @@ import { Agent } from '../types';
 import { ChannelService } from './ChannelService';
 import { OrchestratorService, VoucherInput, WorkflowResult } from './OrchestratorService';
 import { ApprovedStep, combineOutputs, ExecuteFn, ExecutorOptions, executePlan } from './PlanExecutor';
-import { availableServices, checkGoal, ModelCaller, PlannedServiceStep, planGoal, ServiceMap, validatePlan } from './PlannerService';
+import { askAgentServer, availableServices, checkGoal, ModelCaller, PlannedServiceStep, planGoal, ServiceMap, validatePlan } from './PlannerService';
+import { limited } from './PlanLimit';
 import { PlanStore } from './PlanStore';
 import { RunRecorder } from './RunStore';
 
@@ -74,15 +75,15 @@ function dropWithDependents<T extends PlannedServiceStep>(steps: T[], id: string
 }
 
 export class GoalService {
-    static async createPlan(goal: unknown, callModel?: ModelCaller): Promise<PlanView | { feasible: false; reason: string }> {
+    static async createPlan(goal: unknown, callModel: ModelCaller = askAgentServer): Promise<PlanView | { feasible: false; reason: string }> {
         const text = checkGoal(goal);
-        const plan = await planGoal(text, callModel);
+        const plan = await planGoal(text, limited(callModel));
         return plan.feasible ? this.storePlan(text, plan.steps) : plan;
     }
 
     /** A plan with its agents that is not stored, so it can't be approved or charged (free trial). */
-    static async previewPlan(goal: string, callModel?: ModelCaller): Promise<{ feasible: true; steps: ApprovedStep[] } | { feasible: false; reason: string }> {
-        const plan = await planGoal(goal, callModel);
+    static async previewPlan(goal: string, callModel: ModelCaller = askAgentServer): Promise<{ feasible: true; steps: ApprovedStep[] } | { feasible: false; reason: string }> {
+        const plan = await planGoal(goal, limited(callModel));
         return plan.feasible ? { feasible: true, steps: await this.pinAgents(plan.steps) } : plan;
     }
 

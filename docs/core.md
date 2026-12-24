@@ -147,8 +147,8 @@ depends on Ethereum gas prices, so ETH or dollar figures are estimates; gas unit
   container, or more than one instance) can share one database and the close always settles the latest voucher.
   Without `DATABASE_URL` state is in memory: run exactly one process, and a restart loses the vouchers, so the platform
   can't collect for those channels (users can still reclaim).
-- **Trial and plan limits.** The trial's daily limits are atomic in Postgres. Planning itself is only rate limited per IP
-  in memory, so each planning request can cost a model call without a payment.
+- **Trial and plan limits.** Both are daily and atomic in Postgres. The 100 plans are shared by everybody, so one busy
+  visitor (10 a minute per IP) can use them up; paid workflows from the workflow builder are not affected.
 - **Fallback agents** help only if another registered agent offers the same service. The four seeded agents are one per
   service, all served by the same Python process.
 - **Testnet only.** There's been no audit; the keeper key is a plain environment variable.
