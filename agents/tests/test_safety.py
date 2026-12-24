@@ -3,7 +3,10 @@ Untrusted text and the SSRF guard. Run from agents/: python -m unittest discover
 """
 import os
 import sys
+import threading
+import time
 import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -105,6 +108,40 @@ class OutputQualityTest(unittest.TestCase):
         article = "A real sentence. " * 20
         self.assertEqual(self.scrape(f"<div>Menu</div><main>{article}</main><div>Languages</div>"), article.strip())
         self.assertIn("Everything", self.scrape("<main>Loading</main><p>Everything else</p>"))
+
+
+class ModelOutageTest(unittest.TestCase):
+    def test_a_used_up_quota_is_reported_soon(self):
+        # The real client against a local server that always answers 429, like Gemini out of quota
+        calls = []
+
+        class Quota(BaseHTTPRequestHandler):
+            def do_POST(self):
+                calls.append(self.path)
+                self.rfile.read(int(self.headers["Content-Length"]))
+                body = b'{"error": {"code": 429, "message": "quota", "status": "RESOURCE_EXHAUSTED"}}'
+                self.send_response(429)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        import agent_server
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Quota)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        env = {"GOOGLE_API_KEY": "test", "GOOGLE_GEMINI_BASE_URL": f"http://127.0.0.1:{server.server_port}"}
+        try:
+            with mock.patch.dict(os.environ, env), mock.patch.object(agent_server.translator, "_llm", None):
+                started = time.monotonic()
+                res = agent_server.app.test_client().post("/execute", json={"service_type": "translation", "input": "text"})
+        finally:
+            server.shutdown()
+            server.server_close()
+        self.assertEqual((res.status_code, res.get_json()["error_type"]), (503, "llm_unavailable"))
+        self.assertEqual(len(calls), 3)
+        self.assertLess(time.monotonic() - started, 15)
 
 
 if __name__ == "__main__":

@@ -9,7 +9,7 @@ import os
 
 from langchain_google_genai import ChatGoogleGenerativeAI
 
-from llm_text import message_text, untrusted_block
+from llm_text import LLM_ATTEMPTS, message_text, untrusted_block
 
 MAX_STEPS = 5
 
@@ -61,6 +61,7 @@ class PlannerAgent:
             self._llm = ChatGoogleGenerativeAI(
                 model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
                 temperature=0,
+                max_retries=LLM_ATTEMPTS,
                 response_mime_type="application/json",
             )
         return self._llm

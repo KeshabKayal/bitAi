@@ -33,6 +33,11 @@ def message_text(content: Any) -> str:
     return str(content)
 
 
+# Attempts per model call, with growing waits in between. The library's default of 6 keeps a user
+# waiting about 45 s for an error when the quota is used up; the executor retries steps as well.
+LLM_ATTEMPTS = 3
+
+
 class IncompleteOutput(Exception):
     """The model answered, but not with a complete result. The step fails, so it is not charged."""
 
