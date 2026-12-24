@@ -169,6 +169,7 @@ Already set above:
 | `WEBSITES_ENABLE_APP_SERVICE_STORAGE` | `false` | no `/home` mount; the app needs no persistent disk |
 | `WEBSITES_CONTAINER_START_TIME_LIMIT` | `300` | seconds allowed for gunicorn + Node to start |
 | `NODE_ENV`, `DEMO_MODE`, `GEMINI_MODEL` | | runtime behaviour |
+| `STEP_TIMEOUT_MS`, `TRIAL_IP_SALT` | optional | step time limit in planned runs (default 60000); key for hashing free-trial IPs (default: `DATABASE_URL`) |
 | `CHAIN_*`, `RPC_URL`, `PUBLIC_RPC_URL`, `EXPLORER_URL` | | Base Sepolia |
 
 Don't set `PORT` (the image sets 8080) or `AGENT_SERVER_URL` (the image sets it).

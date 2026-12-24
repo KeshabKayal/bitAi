@@ -2,8 +2,8 @@
 
 **An AI agent marketplace where every task is paid through an on-chain payment channel: one deposit, a gas-free signed voucher per task, one transaction to settle.**
 
-Users pick AI agents (summarize, translate, scrape a page, read a PDF) or chain them into workflows. Instead of sending
-a transaction per task, they open a payment channel once and sign an EIP-712 voucher for each run. The backend checks
+Users type a goal ("Summarize this article and translate it to Hindi: <url>") and get a priced plan to approve, or pick
+AI agents (summarize, translate, scrape a page, read a PDF) and chain them themselves. Instead of sending a transaction per task, they open a payment channel once and sign an EIP-712 voucher for each run. The backend checks
 the voucher before any agent does work. Closing the channel pays the platform the latest voucher and refunds the rest
 in a single transaction. In the benchmark, 100 task payments use **92% less gas** than 100 transfers.
 
@@ -19,7 +19,12 @@ in a single transaction. In the benchmark, 100 task payments use **92% less gas*
 - **Agent marketplace.** Four agents run in one Python service: a Gemini summarizer, a Gemini English ↔ Hindi
   translator, an SSRF-hardened web scraper, and a PDF text extractor. The registry can hold more agents per service;
   the orchestrator routes each step to the cheapest one, breaking ties by reputation.
-- **Workflows.** Up to 5 steps; each step's output feeds the next (for example scrape → summarize → translate).
+- **Goal orchestrator.** Gemini turns a goal into a plan of up to 5 steps over the registered agents. The backend checks the
+  plan in code and prices it from the registry; the user can remove a step, then approves the whole plan with one voucher.
+  Independent steps run in parallel, with live progress. See [How a goal runs](#how-a-goal-runs).
+- **Free trial.** Visitors without a wallet can run one short goal with real model output: 2 runs per visitor and 30 in
+  total per day, counted in Postgres. The trial never touches a channel or a voucher.
+- **Workflow builder.** Up to 5 steps you choose; each step's output feeds the next (for example scrape → summarize → translate).
 - **Payment channels.** `PaymentChannel.sol` holds the deposit. Each run is paid with a cumulative EIP-712 voucher signed in
   the user's wallet: no transaction, no gas. The backend verifies the signature, amount and channel before running agents,
   and keeps the voucher only if the run succeeds.
@@ -34,12 +39,13 @@ in a single transaction. In the benchmark, 100 task payments use **92% less gas*
 flowchart LR
     U["User wallet<br/>(MetaMask)"]
     subgraph FE["Frontend (React + Vite, Vercel)"]
-        UI["Workflow builder<br/>Agent cards"]
+        UI["Goal tab, workflow builder<br/>Agent cards"]
     end
     subgraph BE["Backend (Express, Azure App Service)"]
+        PL["Planner checks:<br/>services, inputs, order"]
         Q["Quote: route each step<br/>to cheapest agent, price it"]
         V["Verify EIP-712 voucher<br/>signer, amount, deposit"]
-        O["Orchestrator<br/>run steps, chain outputs"]
+        O["Orchestrator<br/>run steps (parallel, retry, fallback)"]
         AG["Aggregate results<br/>commit voucher on success"]
         K["Keeper"]
     end
@@ -48,12 +54,16 @@ flowchart LR
         S2["translation"]
         S3["scraper"]
         S4["pdf_loader"]
+        S5["planner"]
     end
     subgraph CH["Base Sepolia"]
         PC["PaymentChannel.sol"]
     end
 
     U -- "1 open(): deposit (1 tx)" --> PC
+    UI -- "goal" --> PL
+    S5 -- "proposed plan (untrusted)" --> PL
+    PL --> Q
     UI -- "2 quote" --> Q
     Q -- "typed data" --> UI
     U -- "3 sign voucher (no gas)" --> UI
@@ -68,6 +78,28 @@ flowchart LR
 ```
 
 Steps 2–4 repeat for every task without touching the chain. Only steps 1 and 5 are transactions.
+
+## How a goal runs
+
+1. **Plan.** The agent server asks Gemini for a JSON plan. The reply is untrusted: it must match a strict schema (any extra
+   field, such as a price or an agent, is refused) and pass these checks in
+   [`PlannerService.ts`](backend/src/services/PlannerService.ts): registered services only, compatible inputs and outputs,
+   references to earlier steps only, 1–5 steps, and text or URLs copied from the goal. If the agents can't do the goal,
+   the user gets the reason instead of a plan.
+2. **Approve.** The backend assigns the cheapest agent to each step and prices it from the registry. The plan stays on the
+   server, so the client only sends ids. Removing a step rewires the steps that used its output, or drops them if
+   they can't work without it. Approving returns one EIP-712 voucher for the exact total; the frontend refuses to sign if
+   that isn't the total on screen. Prices are recalculated when the run starts, and a change stops it.
+3. **Run.** Each step starts as soon as its input is ready, so independent steps run in parallel. An attempt is limited to
+   `STEP_TIMEOUT_MS` (60 s). Temporary errors (timeout, agent server down, 429/5xx, model unavailable) get one retry, then
+   other agents for the same service that were fixed with the plan and cost no more. Steps are streamed to the browser with
+   their state, elapsed time and output. If the browser disconnects before the end, the run stops.
+4. **Charge.** The voucher counts only if every step gave a real result. A failed, stopped or demo run is free. A fallback
+   agent doesn't change the price: the voucher was signed for the approved total.
+
+Page text and agent outputs are only ever passed on as data. The steps, agents, prices and languages come from the approved plan, and the prompts
+keep untrusted text inside a marked block. A hostile page can still influence the wording of a summary, but not
+what runs or what is charged (tested in [`safety.test.ts`](backend/test/safety.test.ts)).
 
 ## How the channel cuts on-chain transactions
 
@@ -114,7 +146,7 @@ the reliable comparison and any dollar figure is an estimate.
 ```
 frontend/   React app (services/channel.ts = wallet + voucher logic)
 backend/    Express API (services/, routes/, chain/), scripts/ (benchmark, e2e)
-agents/     Flask agent server + four agents, SSRF-safe fetcher
+agents/     Flask agent server + four agents, planner, SSRF-safe fetcher
 contracts/  PaymentChannel.sol, Foundry tests, deploy script
 benchmarks/ Measured gas results
 docs/       API reference, architecture, deployment checklist
@@ -123,8 +155,9 @@ docs/       API reference, architecture, deployment checklist
 ## Local setup
 
 Prerequisites: Node 22+, Python 3.12, [Foundry](https://book.getfoundry.sh/getting-started/installation), and MetaMask
-for the UI. A Gemini API key is optional: without one, the summarizer and translator use labeled demo fallbacks when
-`DEMO_MODE=true`, and the scraper works anyway.
+for the UI. A Gemini API key is optional for single tasks: without one, the summarizer and translator use labeled demo
+fallbacks when `DEMO_MODE=true`, and the scraper works anyway. Planning a goal needs a model: a key, or the stand-in
+model below.
 
 **1. Local chain and contract**
 
@@ -151,7 +184,8 @@ python agent_server.py                               # 127.0.0.1:5001
 ```
 
 Agent unit tests: `python -m unittest discover -s tests`. Without a key, `python tests/fake_gemini_server.py`
-serves the agents with a stub model instead of Gemini (test only), so paid multi-step runs can be checked end to end.
+serves the agents with a stub model instead of Gemini (test only), including a rule-based planner, so goals and paid
+multi-step runs can be checked end to end.
 
 **3. Backend**
 
@@ -175,9 +209,19 @@ DEMO_MODE=true
 
 ```bash
 npm run dev                             # http://localhost:5000
-npm test                                # unit tests (pricing: every paid task raises the voucher)
-npx tsx scripts/e2e-anvil.ts            # optional: full paid flow without a browser (15 checks)
+npm test                                # unit tests: pricing, planner, approval, execution, safety, free trial
+npx tsx scripts/e2e-anvil.ts            # optional: full paid flow without a browser, incl. a planned 3-step goal
 ```
+
+The free trial and its limit tests need Postgres. A throwaway one:
+
+```bash
+docker run -d --rm --name rc-test-pg -e POSTGRES_PASSWORD=test -e POSTGRES_DB=rc -p 127.0.0.1:55432:5432 postgres:15-alpine
+TEST_DATABASE_URL=postgres://postgres:test@127.0.0.1:55432/rc npm test
+```
+
+To use it for the backend too, set `DATABASE_URL` to the same address and `DATABASE_DRIVER=pg`. Without a database the
+trial is off and everything else works.
 
 Optional: two backends sharing one Postgres, with runs and the close split between them (18 checks). It needs a
 throwaway database; the command is in the header of `backend/scripts/e2e-multi-instance.ts`. `DATABASE_DRIVER=pg`
@@ -187,6 +231,7 @@ lets the backend use any Postgres instead of Neon.
 
 ```bash
 cd frontend && npm install && cp .env.example .env && npm run dev   # http://localhost:5173
+npm test                                                            # wallet flows with a stand-in wallet
 ```
 
 In MetaMask, import one of Anvil's test accounts (not #1 or #2). When you connect, the site asks MetaMask to add and

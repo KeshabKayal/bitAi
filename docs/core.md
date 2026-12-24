@@ -57,6 +57,15 @@ User ──(1) open(): deposit, one on-chain tx───────────
    `close()`, which pays the payee and refunds the remainder in the same transaction. If nobody closes before expiry,
    the user calls `reclaim()` and gets back everything not already claimed.
 
+### Goals
+
+The Goal tab adds a step before (2): `GoalService` asks the planner for a plan, `PlannerService` checks it in code, and the
+approved plan is stored server-side. Its quote, voucher and charge go through the same code as a workflow
+(`OrchestratorService.runPaid`); only the step runner differs (`PlanExecutor`: parallel steps, timeout, retry, fallback).
+The README's "How a goal runs" and the [API reference](api-reference.md#goals) have the details.
+
+The free trial (`GuestTrialService`) shares the planner and the step runner but not the payment code.
+
 ## The contract
 
 `contracts/src/PaymentChannel.sol` keeps one `Channel { payer, expiresAt, closed, deposit, claimed }` per id.
@@ -136,4 +145,8 @@ depends on Ethereum gas prices, so ETH or dollar figures are estimates; gas unit
   container, or more than one instance) can share one database and the close always settles the latest voucher.
   Without `DATABASE_URL` state is in memory: run exactly one process, and a restart loses the vouchers, so the platform
   can't collect for those channels (users can still reclaim).
+- **Trial and plan limits.** The trial's daily limits are atomic in Postgres. Planning itself is only rate limited per IP
+  in memory, so each planning request can cost a model call without a payment.
+- **Fallback agents** help only if another registered agent offers the same service. The four seeded agents are one per
+  service, all served by the same Python process.
 - **Testnet only.** There's been no audit; the keeper key is a plain environment variable.

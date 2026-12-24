@@ -5,12 +5,14 @@ All responses are JSON: `{ "success": true, "data": ... }` or `{ "success": fals
 Amounts on channels and vouchers are **wei as decimal strings**. Agent list prices are USD numbers,
 converted at `WEI_PER_USD` (default `1e15` wei = 0.001 ETH per $1).
 
-Browser access is limited to `CORS_ORIGINS`. Rate limits are per IP: workflow 10/min, quote 30/min, uploads 5/min.
+Browser access is limited to `CORS_ORIGINS`. Rate limits are per IP: workflow, plan and plan runs 10/min,
+quote and plan changes 30/min, trial 20/min, uploads 5/min.
 
 | Area | Endpoint |
 |---|---|
 | Health | `GET /health` |
 | Agents | `GET /api/agents`, `GET /api/agents/:wallet`, admin: `POST /api/agents/register`, `PATCH /api/agents/:wallet/reputation`, `DELETE /api/agents/:wallet` |
+| Goals | `POST /api/orchestrator/plan`, `POST /api/orchestrator/plans/remove-step`, `POST /api/orchestrator/plans/approve`, `POST /api/orchestrator/plans/run`, `GET` and `POST /api/orchestrator/trial` |
 | Workflows | `POST /api/orchestrator/quote`, `POST /api/orchestrator/workflow`, `GET /api/orchestrator/pricing/:serviceType` |
 | Wallet and channels | `GET /api/wallet/platform-config`, `POST /api/wallet/connect`, `GET /api/wallet/:address/balance`, `GET /api/wallet/:address/channels`, `POST /api/wallet/:address/fund-channel` |
 | Payments | `GET /api/payments/channel/:channelId`, `GET /api/payments/channel/:channelId/transactions`, `POST /api/payments/settle`, `POST /api/payments/settle/confirm` |
@@ -163,6 +165,74 @@ A failed run returns `{ "success": true, "data": { "success": false, "error": ".
 **Demo mode:** with `DEMO_MODE=true`, if Gemini fails or is out of quota, `summarizer` returns an extractive summary
 (its first sentences) and `translation` returns a fixed, hand-written sample. The step is marked `"demo": true` with a
 `demoReason`, `charged` is `false`, and the UI shows a badge. Other failures are always errors.
+
+## Goals
+
+A goal becomes a plan, the plan is approved with one voucher, and the approved plan runs. The client sends ids and a
+signature; steps, agents and amounts always come from the server.
+
+### `POST /api/orchestrator/plan`
+
+`{ "goal": "Summarize this article and translate it to Hindi: https://example.com" }` (max 4000 characters)
+
+```json
+{
+  "success": true,
+  "data": {
+    "feasible": true,
+    "planId": "<32 hex>",
+    "goal": "...",
+    "steps": [
+      { "id": "s1", "service": "scraper", "input": { "from": "user", "value": "https://example.com" },
+        "agentWallet": "0x...", "fallbacks": [], "priceUsd": 0.02, "priceWei": "20000000000000" },
+      { "id": "s2", "service": "summarizer", "input": { "from": "s1" }, "...": "..." },
+      { "id": "s3", "service": "translation", "input": { "from": "s2" }, "targetLanguage": "Hindi", "...": "..." }
+    ],
+    "totalUsd": 0.1,
+    "totalWei": "100000000000000"
+  }
+}
+```
+
+If the agents can't do the goal: `{ "feasible": false, "reason": "..." }`. If the model's plan is invalid: HTTP 422.
+Plans expire after an hour. Uploaded PDFs can't be used from a goal yet; use a workflow.
+
+### `POST /api/orchestrator/plans/remove-step`
+
+`{ "planId", "stepId" }` returns the remaining plan under a new `planId`. Steps that used the removed one take over its
+input when that works, and are removed too when it doesn't.
+
+### `POST /api/orchestrator/plans/approve`
+
+`{ "planId", "userWallet", "channelId" }` prices the plan again and returns the same quote as
+`/api/orchestrator/quote`, plus an `approvalId`. The voucher covers the whole plan.
+
+### `POST /api/orchestrator/plans/run`
+
+`{ "approvalId", "userWallet", "voucher": { "cumulativeAmount", "signature" } }`
+
+The voucher checks and charging rules are those of `/workflow` above. The result has the same shape, plus `finalOutput`
+(the outputs no other step used, combined) and, per step, `attempts` and `fallbackFrom` when another agent did it.
+
+With `Accept: application/x-ndjson` the reply is streamed, one JSON object per line:
+
+```json
+{ "type": "step", "id": "s1", "step": 1, "state": "running", "elapsedMs": 0, "agentWallet": "0x..." }
+{ "type": "step", "id": "s1", "step": 1, "state": "done", "elapsedMs": 812, "agentWallet": "0x...", "result": { "output": "..." } }
+{ "type": "result", "data": { "success": true, "charged": true, "...": "..." } }
+```
+
+States: `running`, `retrying`, `fallback`, `done`, `failed`, `stopped`. The last line is `result` or `error`; `ping`
+lines keep the connection open. If the client disconnects before the run is finished, it stops and is not charged.
+
+### `GET /api/orchestrator/trial` and `POST /api/orchestrator/trial`
+
+The free trial. `GET` returns `{ "available", "runsLeft", "limits" }` for this visitor. `POST` with `{ "goal" }` plans and
+runs it with no wallet and no payment, streaming like `/plans/run` with a `{ "type": "plan", "steps": [...] }` line first.
+
+Limits: 300 characters, 3 steps, 6000 characters of input per agent, 2 runs per visitor and 30 in total per UTC day. Runs
+are counted in Postgres before any model call (IPs only as a keyed hash); 429 when a limit is reached or there is no
+database. A run is given back only if no plan could be made. Demo responses are never shown: a model outage is an error.
 
 ### `GET /api/orchestrator/pricing/:serviceType`
 
