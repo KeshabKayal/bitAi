@@ -1,4 +1,5 @@
 import { NextFunction, Request, Response } from 'express';
+import { clientKey } from '../utils/clientIp';
 
 // Minimal fixed-window, per-IP rate limiter (in memory, single instance).
 // Protects endpoints that spend money (Gemini calls) or storage (uploads).
@@ -7,7 +8,7 @@ export function rateLimit(opts: { windowMs: number; max: number }) {
 
     return (req: Request, res: Response, next: NextFunction): void => {
         const now = Date.now();
-        const key = req.ip || 'unknown';
+        const key = clientKey(req.ip);
         let entry = hits.get(key);
 
         if (!entry || entry.resetAt <= now) {

@@ -73,10 +73,16 @@ function dropWithDependents<T extends PlannedServiceStep>(steps: T[], id: string
 }
 
 export class GoalService {
-    static async createPlan(goal: unknown, callModel?: ModelCaller, maxLength?: number): Promise<PlanView | { feasible: false; reason: string }> {
-        const text = checkGoal(goal, maxLength);
+    static async createPlan(goal: unknown, callModel?: ModelCaller): Promise<PlanView | { feasible: false; reason: string }> {
+        const text = checkGoal(goal);
         const plan = await planGoal(text, callModel);
         return plan.feasible ? this.storePlan(text, plan.steps) : plan;
+    }
+
+    /** A plan with its agents that is not stored, so it can't be approved or charged (free trial). */
+    static async previewPlan(goal: string, callModel?: ModelCaller): Promise<{ feasible: true; steps: ApprovedStep[] } | { feasible: false; reason: string }> {
+        const plan = await planGoal(goal, callModel);
+        return plan.feasible ? { feasible: true, steps: await this.pinAgents(plan.steps) } : plan;
     }
 
     static async removeStep(planId: unknown, stepId: unknown): Promise<PlanView> {
@@ -88,8 +94,15 @@ export class GoalService {
         return this.storePlan(plan.goal, steps);
     }
 
-    /** Pin the best agent and its registry price to each step, and keep the plan server-side. */
+    /** Keep the priced plan server-side; the client only gets its id. */
     private static async storePlan(goal: string, steps: PlannedServiceStep[]): Promise<PlanView> {
+        const priced = await this.pinAgents(steps);
+        const planId = await PlanStore.save('plan', { goal, steps: priced } satisfies StoredPlan);
+        return this.view(planId, goal, priced);
+    }
+
+    /** Pin the best agent, its registry price and the allowed fallbacks to each step. */
+    private static async pinAgents(steps: PlannedServiceStep[]): Promise<ApprovedStep[]> {
         const priced: ApprovedStep[] = [];
         for (const { id, service, input, targetLanguage } of steps) {
             const [agent, ...others] = await OrchestratorService.rankAgents(service);
@@ -99,8 +112,7 @@ export class GoalService {
             const fallbacks = others.filter((a) => costsAtMost(a, service, priceWei)).map((a) => a.wallet);
             priced.push({ id, service, input, targetLanguage, agentWallet: agent.wallet, fallbacks, priceUsd, priceWei: priceWei.toString() });
         }
-        const planId = await PlanStore.save('plan', { goal, steps: priced } satisfies StoredPlan);
-        return this.view(planId, goal, priced);
+        return priced;
     }
 
     private static view(planId: string, goal: string, steps: ApprovedStep[]): PlanView {

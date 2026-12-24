@@ -20,6 +20,9 @@ export const config = {
     // Python agent server (gunicorn on localhost inside the same container)
     agentServerUrl: process.env.AGENT_SERVER_URL || 'http://127.0.0.1:5001',
 
+    // Key for hashing guest-trial IPs (falls back to the database URL, which is already secret)
+    trialIpSalt: process.env.TRIAL_IP_SALT || process.env.DATABASE_URL || '',
+
     // Longest one attempt of a planned step may take
     stepTimeoutMs: parseInt(process.env.STEP_TIMEOUT_MS || '60000', 10),
 

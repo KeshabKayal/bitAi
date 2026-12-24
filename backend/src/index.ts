@@ -37,6 +37,7 @@ app.use('/api/orchestrator/quote', rateLimit({ windowMs: 60_000, max: 30 }));
 app.use('/api/orchestrator/plan', rateLimit({ windowMs: 60_000, max: 10 }));
 app.use('/api/orchestrator/plans/run', rateLimit({ windowMs: 60_000, max: 10 }));
 app.use('/api/orchestrator/plans', rateLimit({ windowMs: 60_000, max: 30 }));
+app.use('/api/orchestrator/trial', rateLimit({ windowMs: 60_000, max: 20 }));
 app.use('/api/files', rateLimit({ windowMs: 60_000, max: 5 }));
 
 // Health check
@@ -105,6 +106,7 @@ async function startServer() {
     - POST /api/wallet/:address/fund-channel
     - POST /api/orchestrator/plan
     - POST /api/orchestrator/plans/{remove-step,approve,run}
+    - GET/POST /api/orchestrator/trial   (free trial)
     - POST /api/orchestrator/quote
     - POST /api/orchestrator/workflow
     - POST /api/payments/settle

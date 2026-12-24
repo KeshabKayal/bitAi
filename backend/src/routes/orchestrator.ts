@@ -2,7 +2,8 @@ import { Request, Response, Router } from 'express';
 import { OrchestratorService, VoucherInput, WorkflowResult, WorkflowStep } from '../services/OrchestratorService';
 import { GoalService } from '../services/GoalService';
 import { ExecutorOptions, StepEvent } from '../services/PlanExecutor';
-import { InvalidPlanError } from '../services/PlannerService';
+import { GuestTrialService, TRIAL_LIMITS, TrialLimitError } from '../services/GuestTrialService';
+import { checkGoal, InvalidPlanError } from '../services/PlannerService';
 
 const router = Router();
 
@@ -58,14 +59,14 @@ router.post('/plans/approve', async (req, res) => {
     }
 });
 
-type RunLine = StepEvent | { type: 'ping' } | { type: 'result'; data: WorkflowResult } | { type: 'error'; error: string };
+type RunLine = StepEvent | { type: 'plan'; steps: unknown } | { type: 'ping' } | { type: 'result'; data: WorkflowResult } | { type: 'error'; error: string };
 
 /**
  * Answer a run. With "Accept: application/x-ndjson" the steps are streamed as they happen, one
  * JSON line per event, ending with a "result" (or "error") line; otherwise one JSON reply. If the
  * client disconnects before the run is finished, the run stops and nothing is charged.
  */
-async function answerRun(req: Request, res: Response, run: (options: ExecutorOptions) => Promise<WorkflowResult>): Promise<void> {
+async function answerRun(req: Request, res: Response, run: (options: ExecutorOptions, write: (line: RunLine) => void) => Promise<WorkflowResult>): Promise<void> {
     const gone = new AbortController();
     res.on('close', () => { if (!res.writableFinished) gone.abort(); });
     if (req.get('accept')?.includes('application/x-ndjson')) {
@@ -78,7 +79,7 @@ async function answerRun(req: Request, res: Response, run: (options: ExecutorOpt
         res.flushHeaders();
         const ping = setInterval(() => write({ type: 'ping' }), 15_000);
         try {
-            write({ type: 'result', data: await run({ onEvent: write, signal: gone.signal }) });
+            write({ type: 'result', data: await run({ onEvent: write, signal: gone.signal }, write) });
         } catch (error: unknown) {
             write({ type: 'error', error: error instanceof Error ? error.message : 'The run failed' });
         } finally {
@@ -88,7 +89,7 @@ async function answerRun(req: Request, res: Response, run: (options: ExecutorOpt
         return;
     }
     try {
-        res.json({ success: true, data: await run({ signal: gone.signal }) });
+        res.json({ success: true, data: await run({ signal: gone.signal }, () => undefined) });
     } catch (error: unknown) {
         planError(res, error);
     }
@@ -103,6 +104,42 @@ router.post('/plans/run', async (req, res) => {
     const { approvalId, userWallet, voucher } = req.body ?? {};
     if (typeof userWallet !== 'string') return res.status(400).json({ success: false, error: 'Missing required field: userWallet' });
     await answerRun(req, res, (options) => GoalService.run(approvalId, userWallet, voucher as VoucherInput, undefined, options));
+});
+
+/**
+ * GET /api/orchestrator/trial
+ * Is the free trial available, and how many runs has this visitor left today?
+ */
+router.get('/trial', async (req, res) => {
+    try {
+        res.json({ success: true, data: await GuestTrialService.status(req.ip) });
+    } catch (error: unknown) {
+        res.status(500).json({ success: false, error: error instanceof Error ? error.message : 'Unknown error' });
+    }
+});
+
+/**
+ * POST /api/orchestrator/trial
+ * Free trial, no payment: plan and run one short goal. Never touches a channel or a voucher.
+ * Body: { goal }. Streams like /plans/run, with a "plan" line first.
+ */
+router.post('/trial', async (req, res) => {
+    let goal: string;
+    try {
+        goal = checkGoal(req.body?.goal, TRIAL_LIMITS.goalLength);
+    } catch (error: unknown) {
+        return res.status(400).json({ success: false, error: error instanceof Error ? error.message : 'Invalid goal' });
+    }
+    let release: () => Promise<void>;
+    try {
+        release = await GuestTrialService.reserve(req.ip);
+    } catch (error: unknown) {
+        if (error instanceof TrialLimitError) return res.status(429).json({ success: false, error: error.message });
+        console.error('[Trial] Could not count the run:', error instanceof Error ? error.message : error);
+        return res.status(503).json({ success: false, error: 'The free trial is unavailable right now' }); // never run uncounted
+    }
+    await answerRun(req, res, (options, write) =>
+        GuestTrialService.run(goal, release, { ...options, onPlan: (steps) => write({ type: 'plan', steps }) }));
 });
 
 /**

@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
-import { AlertTriangle, ArrowRight, CheckCircle2, Clock, Loader2, PenLine, Sparkles, X } from 'lucide-react';
+import { AlertTriangle, ArrowRight, CheckCircle2, Clock, Loader2, PenLine, Play, Sparkles, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { DemoBadge } from './DemoBadge';
 import { openChannelOf, useGoal } from '../hooks/use-goal';
 import type { StepProgress } from '../hooks/use-goal';
 import { formatWei } from '../services/channel';
-import type { GoalPlan, GoalPlanStep, WalletState, WorkflowResult } from '../types';
+import type { GoalPlan, GoalPlanStep, TrialStatus, WalletState, WorkflowResult } from '../types';
 
 const SERVICE_NAMES: Record<string, string> = {
   scraper: 'Web Scraper',
@@ -130,7 +130,7 @@ function LiveRun({ plan, progress }: { plan: GoalPlan; progress: Record<string, 
   );
 }
 
-function RunResult({ result }: { result: WorkflowResult }) {
+function RunResult({ result, trial }: { result: WorkflowResult; trial: boolean }) {
   return (
     <div className={`glass rounded-2xl p-6 border space-y-4 ${result.success ? 'border-emerald-500/20' : 'border-red-500/30'}`}>
       <h2 className="text-xl font-semibold flex items-center gap-2">
@@ -158,9 +158,47 @@ function RunResult({ result }: { result: WorkflowResult }) {
       ))}
       {result.success && (
         <p className="text-sm text-gray-400">
-          {result.charged ? `Charged $${result.totalCost.toFixed(2)} with one voucher (off-chain, no gas).` : 'Nothing was charged for this run.'}
+          {result.charged ? `Charged $${result.totalCost.toFixed(2)} with one voucher (off-chain, no gas).` : trial ? 'Free trial, no payment.' : 'Nothing was charged for this run.'}
         </p>
       )}
+    </div>
+  );
+}
+
+const PAID_FLOW = [
+  'Connect a wallet and open a payment channel: one transaction that deposits test ETH into the contract.',
+  'Type a goal. You see the plan with each agent, its price and the total before anything runs.',
+  'Approve it by signing one voucher for that total. Signing costs no gas.',
+  'The voucher counts only if every step gives a real result. Close the channel to pay for what you used and get the rest back.',
+];
+
+function TrialPanel({ trial, goal, busy, onRun }: { trial: TrialStatus; goal: string; busy: boolean; onRun: () => void }) {
+  const { goalLength, runsPerVisitor } = trial.limits;
+  const tooLong = goal.trim().length > goalLength;
+  const blocked = busy || !trial.available || trial.runsLeft === 0 || !goal.trim() || tooLong;
+  return (
+    <div className="grid md:grid-cols-2 gap-4">
+      <div className="glass rounded-2xl p-6 border border-emerald-500/20 space-y-3">
+        <h2 className="text-lg font-semibold text-emerald-300">Free trial, no payment</h2>
+        <p className="text-sm text-gray-300">
+          Run the goal above without a wallet. Real AI output, up to {goalLength} characters and 3 steps, {runsPerVisitor} runs a day.
+        </p>
+        <Button onClick={onRun} disabled={blocked} className="bg-emerald-500 hover:bg-emerald-400 text-black font-semibold">
+          <Play className="w-4 h-4 mr-2" /> Run for free
+        </Button>
+        <p className="text-xs text-gray-400">
+          {!trial.available ? 'The free trial is not available on this server.'
+            : tooLong ? `Shorten the goal to ${goalLength} characters (now ${goal.trim().length}).`
+            : trial.runsLeft === 0 ? 'No free runs left today.'
+            : `${trial.runsLeft} free ${trial.runsLeft === 1 ? 'run' : 'runs'} left today`}
+        </p>
+      </div>
+      <div className="glass rounded-2xl p-6 space-y-3">
+        <h2 className="text-lg font-semibold">How the paid flow works</h2>
+        <ol className="text-sm text-gray-300 space-y-2 list-decimal list-inside">
+          {PAID_FLOW.map((step) => <li key={step}>{step}</li>)}
+        </ol>
+      </div>
     </div>
   );
 }
@@ -172,8 +210,9 @@ interface Props {
 
 export function GoalRunner({ wallet, refreshBalance }: Props) {
   const [goal, setGoal] = useState('');
-  const { phase, plan, infeasible, result, error, progress, makePlan, removeStep, approveAndRun, cancel } = useGoal(wallet, refreshBalance);
+  const { phase, plan, infeasible, result, error, progress, trial, makePlan, removeStep, approveAndRun, runTrial, cancel } = useGoal(wallet, refreshBalance);
   const channel = openChannelOf(wallet);
+  const isTrial = plan?.planId === '';
   const busy = phase === 'planning' || phase === 'signing' || phase === 'running';
   const paidBlocker = !wallet.address ? 'Connect your wallet to run this plan.' : !channel ? 'Open a payment channel in the Wallet section to run this plan.' : null;
 
@@ -206,6 +245,8 @@ export function GoalRunner({ wallet, refreshBalance }: Props) {
         </div>
       </form>
 
+      {!wallet.address && trial && <TrialPanel trial={trial} goal={goal} busy={busy} onRun={() => void runTrial(goal)} />}
+
       {infeasible && (
         <div role="status" className="glass rounded-xl p-4 border border-amber-500/30 text-amber-200 flex gap-3">
           <AlertTriangle className="w-5 h-5 shrink-0" />
@@ -223,6 +264,7 @@ export function GoalRunner({ wallet, refreshBalance }: Props) {
           {phase === 'running'
             ? <LiveRun plan={plan} progress={progress} />
             : <PlanReview plan={plan} busy={busy} onRemove={(id) => void removeStep(id)} />}
+          {isTrial ? <p className="text-sm text-emerald-300">Free trial, no payment</p> : <>
           <div className="flex flex-wrap items-center gap-3">
             <Button
               onClick={() => void approveAndRun()}
@@ -237,10 +279,14 @@ export function GoalRunner({ wallet, refreshBalance }: Props) {
             {paidBlocker && <span className="text-sm text-gray-400">{paidBlocker}</span>}
           </div>
           <p className="text-xs text-gray-500">One signature covers the whole plan. If any step fails or uses a demo response, nothing is charged.</p>
+          </>}
         </>
       )}
+      {phase === 'running' && !plan && (
+        <p className="glass rounded-xl p-4 flex items-center gap-3 text-gray-300"><Loader2 className="w-4 h-4 animate-spin" /> Making a plan...</p>
+      )}
 
-      {result && <RunResult result={result} />}
+      {result && <RunResult result={result} trial={isTrial} />}
     </div>
   );
 }

@@ -13,9 +13,11 @@ import type {
   QuoteWorkflowResponse,
   GetPricingResponse,
   GoalPlanResponse,
+  GoalPlanStep,
   GoalQuote,
   RunGoalRequest,
   StepEvent,
+  TrialStatus,
   WorkflowResult,
   PlatformConfig,
   ServiceType,
@@ -44,7 +46,12 @@ const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000';
  * POST and read a run's progress: one JSON line per event, then a "result" line.
  * axios can't read a response as it arrives, so this uses fetch.
  */
-async function streamRun(path: string, body: unknown, onStep: (event: StepEvent) => void): Promise<WorkflowResult> {
+async function streamRun(
+  path: string,
+  body: unknown,
+  onStep: (event: StepEvent) => void,
+  onPlan?: (steps: GoalPlanStep[]) => void
+): Promise<WorkflowResult> {
   const response = await fetch(`${API_BASE}${path}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/x-ndjson' },
@@ -60,8 +67,9 @@ async function streamRun(path: string, body: unknown, onStep: (event: StepEvent)
   let result: WorkflowResult | null = null;
   const handle = (line: string) => {
     if (!line.trim()) return;
-    const event = JSON.parse(line) as StepEvent | { type: 'result'; data: WorkflowResult } | { type: 'error'; error: string } | { type: 'ping' };
+    const event = JSON.parse(line) as StepEvent | { type: 'plan'; steps: GoalPlanStep[] } | { type: 'result'; data: WorkflowResult } | { type: 'error'; error: string } | { type: 'ping' };
     if (event.type === 'step') onStep(event);
+    else if (event.type === 'plan') onPlan?.(event.steps);
     else if (event.type === 'result') result = event.data;
     else if (event.type === 'error') throw new Error(event.error);
   };
@@ -74,7 +82,7 @@ async function streamRun(path: string, body: unknown, onStep: (event: StepEvent)
     if (done) break;
   }
   handle(buffer);
-  if (!result) throw new Error('The connection was lost before the run finished. Check "Spent on channel" in the Payments tab.');
+  if (!result) throw new Error('The connection was lost before the run finished, so it was stopped.');
   return result;
 }
 
@@ -166,6 +174,20 @@ export const api = {
    */
   runPlan: (data: RunGoalRequest, onStep: (event: StepEvent) => void): Promise<WorkflowResult> =>
     streamRun('/api/orchestrator/plans/run', data, onStep),
+
+  /**
+   * Free trial: availability and runs left today
+   * GET /api/orchestrator/trial
+   */
+  getTrial: (): Promise<AxiosResponse<{ success: boolean; data: TrialStatus }>> =>
+    axios.get(`${API_BASE}/api/orchestrator/trial`),
+
+  /**
+   * Free trial: plan and run one short goal, no wallet and no payment
+   * POST /api/orchestrator/trial
+   */
+  runTrial: (goal: string, onPlan: (steps: GoalPlanStep[]) => void, onStep: (event: StepEvent) => void): Promise<WorkflowResult> =>
+    streamRun('/api/orchestrator/trial', { goal }, onStep, onPlan),
 
   /**
    * Compare pricing for a service across all available agents

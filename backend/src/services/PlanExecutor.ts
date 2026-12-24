@@ -28,6 +28,7 @@ export interface StepEvent {
 export interface ExecutorOptions {
     execute?: ExecuteFn;
     onEvent?: (event: StepEvent) => void;
+    allowDemo?: boolean;    // false: a model outage fails the step instead of showing a demo response
     signal?: AbortSignal;   // the caller went away: stop the run (nothing is charged)
     timeoutMs?: number;     // per attempt
     retryDelayMs?: number;
@@ -66,7 +67,7 @@ async function attempt(execute: ExecuteFn, wallet: string, step: ApprovedStep, i
  * Other errors (a bad URL, say) fail the step at once. If only the model was down and DEMO_MODE
  * offers a labelled demo response, use it; the payment flow then makes the whole run free.
  */
-type Settings = Required<Pick<ExecutorOptions, 'execute' | 'timeoutMs' | 'retryDelayMs'>>;
+type Settings = Required<Pick<ExecutorOptions, 'execute' | 'timeoutMs' | 'retryDelayMs' | 'allowDemo'>>;
 type Report = (state: StepEvent['state'], extra?: Partial<StepEvent>) => void;
 
 async function runStep(step: ApprovedStep, input: unknown, options: Settings, stop: AbortSignal, report: Report) {
@@ -88,7 +89,7 @@ async function runStep(step: ApprovedStep, input: unknown, options: Settings, st
             console.warn(`[Executor] ${step.service} attempt ${attempts} on ${wallet.slice(0, 10)}... failed: ${error.message}`);
         }
     }
-    if (demo) return { execution: demo, wallet: step.agentWallet, attempts };
+    if (demo && options.allowDemo) return { execution: demo, wallet: step.agentWallet, attempts };
     throw lastError;
 }
 
@@ -103,6 +104,7 @@ export async function executePlan(steps: ApprovedStep[], results: StepResult[], 
         execute: opts.execute ?? AgentService.execute.bind(AgentService),
         timeoutMs: opts.timeoutMs ?? config.stepTimeoutMs,
         retryDelayMs: opts.retryDelayMs ?? 500,
+        allowDemo: opts.allowDemo ?? true,
     };
     const controller = new AbortController();
     const outputs = new Map<string, unknown>();

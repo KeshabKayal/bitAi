@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'react-hot-toast';
 import { api } from '../services/api';
 import { approvePlan, formatWei } from '../services/channel';
-import type { GoalPlan, StepEvent, WalletState, WorkflowResult } from '../types';
+import type { GoalPlan, StepEvent, TrialStatus, WalletState, WorkflowResult } from '../types';
 
 export type GoalPhase = 'idle' | 'planning' | 'review' | 'signing' | 'running' | 'done';
 
@@ -30,6 +30,16 @@ export function useGoal(wallet: WalletState, refreshBalance: () => Promise<void>
     const [result, setResult] = useState<WorkflowResult | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [progress, setProgress] = useState<Record<string, StepProgress>>({});
+
+    const [trial, setTrial] = useState<TrialStatus | null>(null);
+    const guest = !wallet.address;
+
+    const loadTrial = useCallback(() => {
+        api.getTrial().then((res) => setTrial(res.data.data)).catch(() => setTrial(null));
+    }, []);
+    useEffect(() => {
+        if (guest) loadTrial();
+    }, [guest, loadTrial]);
 
     const onStep = (event: StepEvent) =>
         setProgress((prev) => ({ ...prev, [event.id]: { ...event, startedAt: prev[event.id]?.startedAt ?? Date.now() } }));
@@ -93,5 +103,24 @@ export function useGoal(wallet: WalletState, refreshBalance: () => Promise<void>
         }
     };
 
-    return { phase, plan, infeasible, result, error, progress, makePlan, removeStep, approveAndRun, cancel: reset };
+    /** One short goal without a wallet: no channel, no voucher, no charge. */
+    const runTrial = async (goal: string) => {
+        reset();
+        setPhase('running');
+        try {
+            const run = await api.runTrial(goal, (steps) => setPlan({
+                feasible: true, planId: '', goal, steps, totalUsd: 0, totalWei: '0',
+            }), onStep);
+            setResult(run);
+            setPhase('done');
+        } catch (err) {
+            setPlan(null);
+            setError(errorText(err, 'The free trial failed'));
+            setPhase('idle');
+        } finally {
+            loadTrial();
+        }
+    };
+
+    return { trial, runTrial, phase, plan, infeasible, result, error, progress, makePlan, removeStep, approveAndRun, cancel: reset };
 }

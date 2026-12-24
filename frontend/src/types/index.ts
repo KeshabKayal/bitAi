@@ -205,6 +205,13 @@ export interface StepEvent {
   result?: WorkflowStepResult;
 }
 
+/** Free trial for visitors without a wallet; limits are per day (UTC) */
+export interface TrialStatus {
+  available: boolean;
+  runsLeft: number;
+  limits: { goalLength: number; runsPerVisitor: number; runsTotal: number };
+}
+
 export interface RunGoalRequest {
   approvalId: string;
   userWallet: string;

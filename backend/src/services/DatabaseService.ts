@@ -207,6 +207,16 @@ export async function initDatabase() {
             )
         `;
 
+        // Free trial usage per UTC day: one row per visitor (hashed IP) and one for everybody
+        await sql`
+            CREATE TABLE IF NOT EXISTS guest_trial_usage (
+                day DATE NOT NULL,
+                visitor VARCHAR(64) NOT NULL,
+                runs INTEGER NOT NULL,
+                PRIMARY KEY (day, visitor)
+            )
+        `;
+
         console.log('[Database] Schema initialized successfully');
     } catch (error) {
         console.error('[Database] Error initializing schema:', error);
