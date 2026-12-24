@@ -13,8 +13,22 @@ export interface ApprovedStep extends PlannedServiceStep {
 
 export type ExecuteFn = (wallet: string, serviceType: string, input: unknown, options: ExecuteOptions) => Promise<ExecutionResult>;
 
+/** Progress of one step, sent as it happens. */
+export interface StepEvent {
+    type: 'step';
+    id: string;
+    step: number;                 // 1-based position in the plan
+    state: 'running' | 'retrying' | 'fallback' | 'done' | 'failed' | 'stopped';
+    elapsedMs: number;            // since this step started
+    agentWallet?: string;         // the agent now working on the step
+    message?: string;             // why it is being retried or has failed
+    result?: StepResult;          // with state 'done': the output, duration and demo flag
+}
+
 export interface ExecutorOptions {
     execute?: ExecuteFn;
+    onEvent?: (event: StepEvent) => void;
+    signal?: AbortSignal;   // the caller went away: stop the run (nothing is charged)
     timeoutMs?: number;     // per attempt
     retryDelayMs?: number;
 }
@@ -52,11 +66,15 @@ async function attempt(execute: ExecuteFn, wallet: string, step: ApprovedStep, i
  * Other errors (a bad URL, say) fail the step at once. If only the model was down and DEMO_MODE
  * offers a labelled demo response, use it; the payment flow then makes the whole run free.
  */
-async function runStep(step: ApprovedStep, input: unknown, options: Required<ExecutorOptions>, stop: AbortSignal) {
+type Settings = Required<Pick<ExecutorOptions, 'execute' | 'timeoutMs' | 'retryDelayMs'>>;
+type Report = (state: StepEvent['state'], extra?: Partial<StepEvent>) => void;
+
+async function runStep(step: ApprovedStep, input: unknown, options: Settings, stop: AbortSignal, report: Report) {
     let attempts = 0;
     let demo: ExecutionResult | undefined;
     let lastError: Error = new Error('No agent available');
     for (const wallet of [step.agentWallet, step.agentWallet, ...step.fallbacks]) {
+        if (attempts > 0) report(attempts === 1 ? 'retrying' : 'fallback', { agentWallet: wallet, message: lastError.message });
         if (attempts === 1) await new Promise((r) => setTimeout(r, options.retryDelayMs));
         if (stop.aborted) throw new Error('Stopped');
         attempts++;
@@ -81,7 +99,7 @@ async function runStep(step: ApprovedStep, input: unknown, options: Required<Exe
  * output or a web page is read as an instruction.
  */
 export async function executePlan(steps: ApprovedStep[], results: StepResult[], opts: ExecutorOptions = {}): Promise<void> {
-    const options: Required<ExecutorOptions> = {
+    const options: Settings = {
         execute: opts.execute ?? AgentService.execute.bind(AgentService),
         timeoutMs: opts.timeoutMs ?? config.stepTimeoutMs,
         retryDelayMs: opts.retryDelayMs ?? 500,
@@ -90,12 +108,22 @@ export async function executePlan(steps: ApprovedStep[], results: StepResult[], 
     const outputs = new Map<string, unknown>();
     const running = new Map<string, Promise<void>>();
     let failure: Error | undefined;
+    const disconnected = () => {
+        failure = failure ?? new Error('The connection was closed, so the run was stopped');
+        controller.abort();
+    };
+    if (opts.signal?.aborted) disconnected();
+    opts.signal?.addEventListener('abort', disconnected, { once: true });
 
     const run = async (step: ApprovedStep, index: number) => {
         const started = Date.now();
+        const report: Report = (state, extra = {}) => opts.onEvent?.({
+            type: 'step', id: step.id, step: index + 1, state, elapsedMs: Date.now() - started, ...extra,
+        });
+        report('running', { agentWallet: step.agentWallet });
         try {
             const input = buildInput(step, outputs);
-            const { execution, wallet, attempts } = await runStep(step, input, options, controller.signal);
+            const { execution, wallet, attempts } = await runStep(step, input, options, controller.signal, report);
             // The user pays the approved price even when a cheaper fallback did the work
             const charged = execution.demo ? execution : { ...execution, cost: step.priceUsd };
             const result = OrchestratorService.stepResult(index + 1, step.service, wallet, input, charged, Date.now() - started);
@@ -103,12 +131,16 @@ export async function executePlan(steps: ApprovedStep[], results: StepResult[], 
             if (wallet !== step.agentWallet) result.fallbackFrom = step.agentWallet;
             outputs.set(step.id, execution.output);
             results.push(result);
+            report('done', { agentWallet: wallet, result });
             if (!execution.demo) await AgentService.updateReputation(wallet, 10);
         } catch (error) {
             if (!failure) {
                 const message = error instanceof Error ? error.message : 'Unknown error';
                 failure = new Error(`Step ${index + 1} (${step.service}) failed: ${message}`);
                 controller.abort();
+                report('failed', { message });
+            } else {
+                report('stopped');
             }
             throw failure;
         }
@@ -122,6 +154,7 @@ export async function executePlan(steps: ApprovedStep[], results: StepResult[], 
         }));
     });
     await Promise.allSettled(running.values());
+    opts.signal?.removeEventListener('abort', disconnected);
     results.sort((a, b) => a.step - b.step);
     if (failure) throw failure;
 }

@@ -1,8 +1,9 @@
-import { useState } from 'react';
-import { AlertTriangle, ArrowRight, CheckCircle2, Loader2, PenLine, Sparkles, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { AlertTriangle, ArrowRight, CheckCircle2, Clock, Loader2, PenLine, Sparkles, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { DemoBadge } from './DemoBadge';
 import { openChannelOf, useGoal } from '../hooks/use-goal';
+import type { StepProgress } from '../hooks/use-goal';
 import { formatWei } from '../services/channel';
 import type { GoalPlan, GoalPlanStep, WalletState, WorkflowResult } from '../types';
 
@@ -76,6 +77,59 @@ function PlanReview({ plan, busy, onRemove }: { plan: GoalPlan; busy: boolean; o
   );
 }
 
+const STATE_LABELS: Record<StepProgress['state'], string> = {
+  running: 'Running',
+  retrying: 'Retrying',
+  fallback: 'Trying another agent',
+  done: 'Done',
+  failed: 'Failed',
+  stopped: 'Stopped',
+};
+
+function StepState({ progress }: { progress?: StepProgress }) {
+  const active = progress && !['done', 'failed', 'stopped'].includes(progress.state);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active) return;
+    const timer = setInterval(() => setNow(Date.now()), 200);
+    return () => clearInterval(timer);
+  }, [active]);
+
+  if (!progress) return <span className="text-gray-500 flex items-center gap-2"><Clock className="w-4 h-4" /> Waiting</span>;
+  const seconds = ((active ? Math.max(0, now - progress.startedAt) : progress.elapsedMs) / 1000).toFixed(1);
+  const color = progress.state === 'done' ? 'text-emerald-400' : progress.state === 'failed' ? 'text-red-400' : progress.state === 'stopped' ? 'text-gray-400' : 'text-amber-300';
+  const Icon = progress.state === 'done' ? CheckCircle2 : active ? Loader2 : AlertTriangle;
+  return (
+    <span className={`flex items-center gap-2 ${color}`}>
+      <Icon className={`w-4 h-4 ${active ? 'animate-spin' : ''}`} /> {STATE_LABELS[progress.state]} · {seconds}s
+    </span>
+  );
+}
+
+function LiveRun({ plan, progress }: { plan: GoalPlan; progress: Record<string, StepProgress> }) {
+  return (
+    <div className="glass rounded-2xl p-6 space-y-3" aria-live="polite">
+      <h2 className="text-xl font-semibold">Running</h2>
+      <ol className="space-y-3">
+        {plan.steps.map((step, i) => {
+          const p = progress[step.id];
+          return (
+            <li key={step.id} className="glass rounded-xl p-4 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-semibold">{i + 1}. {serviceName(step.service)}{step.targetLanguage && ` to ${step.targetLanguage}`}</div>
+                <StepState progress={p} />
+              </div>
+              {p?.message && <div className="text-xs text-amber-300">{p.message}</div>}
+              {p?.result?.demo && <DemoBadge reason={p.result.demoReason} />}
+              {p?.result && <div className="text-sm text-gray-200 whitespace-pre-wrap max-h-60 overflow-y-auto">{outputText(p.result.output)}</div>}
+            </li>
+          );
+        })}
+      </ol>
+    </div>
+  );
+}
+
 function RunResult({ result }: { result: WorkflowResult }) {
   return (
     <div className={`glass rounded-2xl p-6 border space-y-4 ${result.success ? 'border-emerald-500/20' : 'border-red-500/30'}`}>
@@ -118,7 +172,7 @@ interface Props {
 
 export function GoalRunner({ wallet, refreshBalance }: Props) {
   const [goal, setGoal] = useState('');
-  const { phase, plan, infeasible, result, error, makePlan, removeStep, approveAndRun, cancel } = useGoal(wallet, refreshBalance);
+  const { phase, plan, infeasible, result, error, progress, makePlan, removeStep, approveAndRun, cancel } = useGoal(wallet, refreshBalance);
   const channel = openChannelOf(wallet);
   const busy = phase === 'planning' || phase === 'signing' || phase === 'running';
   const paidBlocker = !wallet.address ? 'Connect your wallet to run this plan.' : !channel ? 'Open a payment channel in the Wallet section to run this plan.' : null;
@@ -166,7 +220,9 @@ export function GoalRunner({ wallet, refreshBalance }: Props) {
 
       {plan && phase !== 'done' && (
         <>
-          <PlanReview plan={plan} busy={busy} onRemove={(id) => void removeStep(id)} />
+          {phase === 'running'
+            ? <LiveRun plan={plan} progress={progress} />
+            : <PlanReview plan={plan} busy={busy} onRemove={(id) => void removeStep(id)} />}
           <div className="flex flex-wrap items-center gap-3">
             <Button
               onClick={() => void approveAndRun()}

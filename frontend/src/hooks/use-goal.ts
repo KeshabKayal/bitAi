@@ -2,9 +2,14 @@ import { useState } from 'react';
 import { toast } from 'react-hot-toast';
 import { api } from '../services/api';
 import { approvePlan, formatWei } from '../services/channel';
-import type { GoalPlan, WalletState, WorkflowResult } from '../types';
+import type { GoalPlan, StepEvent, WalletState, WorkflowResult } from '../types';
 
 export type GoalPhase = 'idle' | 'planning' | 'review' | 'signing' | 'running' | 'done';
+
+/** The latest event of a step, plus when it started, for the running timer. */
+export interface StepProgress extends StepEvent {
+    startedAt: number;
+}
 
 function errorText(error: unknown, fallback: string): string {
     const e = error as { response?: { data?: { error?: string } }; message?: string; code?: number };
@@ -24,6 +29,10 @@ export function useGoal(wallet: WalletState, refreshBalance: () => Promise<void>
     const [infeasible, setInfeasible] = useState<string | null>(null);
     const [result, setResult] = useState<WorkflowResult | null>(null);
     const [error, setError] = useState<string | null>(null);
+    const [progress, setProgress] = useState<Record<string, StepProgress>>({});
+
+    const onStep = (event: StepEvent) =>
+        setProgress((prev) => ({ ...prev, [event.id]: { ...event, startedAt: prev[event.id]?.startedAt ?? Date.now() } }));
 
     const reset = () => {
         setPhase('idle');
@@ -31,6 +40,7 @@ export function useGoal(wallet: WalletState, refreshBalance: () => Promise<void>
         setInfeasible(null);
         setResult(null);
         setError(null);
+        setProgress({});
     };
 
     const makePlan = async (goal: string) => {
@@ -71,8 +81,9 @@ export function useGoal(wallet: WalletState, refreshBalance: () => Promise<void>
             const request = await approvePlan(wallet.address, channel.channelId, plan, (quote) => {
                 toast(`Sign one voucher for ${formatWei(quote.amount)} ETH in your wallet (no gas)`, { icon: '✍️' });
             });
+            setProgress({});
             setPhase('running');
-            const run = (await api.runPlan(request)).data.data;
+            const run = await api.runPlan(request, onStep);
             setResult(run);
             setPhase('done');
             void refreshBalance();
@@ -82,5 +93,5 @@ export function useGoal(wallet: WalletState, refreshBalance: () => Promise<void>
         }
     };
 
-    return { phase, plan, infeasible, result, error, makePlan, removeStep, approveAndRun, cancel: reset };
+    return { phase, plan, infeasible, result, error, progress, makePlan, removeStep, approveAndRun, cancel: reset };
 }

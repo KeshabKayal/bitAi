@@ -175,3 +175,34 @@ test('one failure stops the parallel steps and starts no later ones', async () =
     assert.equal(stopped, true);
     assert.equal(results.length, 0);
 });
+
+test('progress events report each step as it happens, with elapsed time and output', async () => {
+    const events: { id: string; state: string; elapsedMs: number; output?: unknown }[] = [];
+    fakeChannel();
+    const { quote, voucher } = await approveAndSign((await planFor()).planId);
+    let failed = false;
+    await GoalService.run(quote.approvalId, payer.address, voucher, async (w, s, i) => {
+        if (s === 'summarizer' && !failed) { failed = true; throw new TemporaryAgentError('Agent server returned 503'); }
+        return fakeAgents(w, s, i);
+    }, { ...fast, onEvent: (e) => events.push({ id: e.id, state: e.state, elapsedMs: e.elapsedMs, output: e.result?.output }) });
+    assert.deepEqual(events.map((e) => `${e.id} ${e.state}`), [
+        's1 running', 's1 done', 's2 running', 's2 retrying', 's2 done', 's3 running', 's3 done',
+    ]);
+    assert.ok(events.every((e) => e.elapsedMs >= 0));
+    assert.equal(events[4].output, 'A summary.');
+});
+
+test('if the client goes away, the run stops and nothing is charged', async () => {
+    const channel = fakeChannel();
+    const { quote, voucher } = await approveAndSign((await planFor()).planId);
+    const client = new AbortController();
+    const states: string[] = [];
+    const result = await GoalService.run(quote.approvalId, payer.address, voucher, async (w, s, i) => {
+        if (s === 'summarizer') { client.abort(); await sleep(20); }
+        return fakeAgents(w, s, i);
+    }, { ...fast, signal: client.signal, onEvent: (e) => states.push(`${e.id} ${e.state}`) });
+    assert.equal(result.success, false);
+    assert.match(result.error!, /connection was closed/);
+    assert.equal(states.at(-1), 's2 stopped');
+    assert.equal(channel.commits.length, 0);
+});

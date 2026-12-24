@@ -15,6 +15,8 @@ import type {
   GoalPlanResponse,
   GoalQuote,
   RunGoalRequest,
+  StepEvent,
+  WorkflowResult,
   PlatformConfig,
   ServiceType,
   // Payments
@@ -37,6 +39,44 @@ import type {
 } from '../types';
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000';
+
+/**
+ * POST and read a run's progress: one JSON line per event, then a "result" line.
+ * axios can't read a response as it arrives, so this uses fetch.
+ */
+async function streamRun(path: string, body: unknown, onStep: (event: StepEvent) => void): Promise<WorkflowResult> {
+  const response = await fetch(`${API_BASE}${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/x-ndjson' },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok || !response.body) {
+    const error = ((await response.json().catch(() => ({}))) as { error?: string }).error;
+    throw new Error(error || `The server answered ${response.status}`);
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let result: WorkflowResult | null = null;
+  const handle = (line: string) => {
+    if (!line.trim()) return;
+    const event = JSON.parse(line) as StepEvent | { type: 'result'; data: WorkflowResult } | { type: 'error'; error: string } | { type: 'ping' };
+    if (event.type === 'step') onStep(event);
+    else if (event.type === 'result') result = event.data;
+    else if (event.type === 'error') throw new Error(event.error);
+  };
+  for (;;) {
+    const { done, value } = await reader.read();
+    buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
+    const lines = buffer.split('\n');
+    buffer = lines.pop() ?? '';
+    lines.forEach(handle);
+    if (done) break;
+  }
+  handle(buffer);
+  if (!result) throw new Error('The connection was lost before the run finished. Check "Spent on channel" in the Payments tab.');
+  return result;
+}
 
 // ============================================
 // API Service
@@ -121,11 +161,11 @@ export const api = {
     axios.post(`${API_BASE}/api/orchestrator/plans/approve`, data),
 
   /**
-   * Run an approved plan, paid by its signed voucher
+   * Run an approved plan, paid by its signed voucher. onStep is called as each step progresses.
    * POST /api/orchestrator/plans/run
    */
-  runPlan: (data: RunGoalRequest): Promise<AxiosResponse<ExecuteWorkflowResponse>> =>
-    axios.post(`${API_BASE}/api/orchestrator/plans/run`, data),
+  runPlan: (data: RunGoalRequest, onStep: (event: StepEvent) => void): Promise<WorkflowResult> =>
+    streamRun('/api/orchestrator/plans/run', data, onStep),
 
   /**
    * Compare pricing for a service across all available agents

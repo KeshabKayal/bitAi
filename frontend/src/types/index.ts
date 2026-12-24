@@ -193,6 +193,18 @@ export interface GoalPlanResponse {
   error?: string;
 }
 
+/** Progress of one step, streamed while the plan runs */
+export interface StepEvent {
+  type: 'step';
+  id: string;
+  step: number;
+  state: 'running' | 'retrying' | 'fallback' | 'done' | 'failed' | 'stopped';
+  elapsedMs: number;
+  agentWallet?: string;
+  message?: string;
+  result?: WorkflowStepResult;
+}
+
 export interface RunGoalRequest {
   approvalId: string;
   userWallet: string;
