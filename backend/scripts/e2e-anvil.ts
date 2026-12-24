@@ -39,6 +39,86 @@ async function api<T = any>(method: 'GET' | 'POST', path: string, body?: unknown
     return { status: res.status, json: json as T };
 }
 
+/** Run an approved plan or the free trial and collect the streamed lines, as the Goal tab does. */
+async function streamRun(path: string, body: unknown): Promise<{ status: number; lines: any[]; result?: any; error?: string }> {
+    const res = await fetch(`${API}${path}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/x-ndjson' },
+        body: JSON.stringify(body),
+    });
+    if (res.status !== 200) return { status: res.status, lines: [], error: ((await res.json()) as any).error };
+    const lines = (await res.text()).trim().split('\n').map((l) => JSON.parse(l)).filter((l) => l.type !== 'ping');
+    return { status: 200, lines, result: lines.find((l) => l.type === 'result')?.data, error: lines.find((l) => l.type === 'error')?.error };
+}
+
+/** Goal -> plan -> approve -> one voucher -> streamed run. Needs a planner model (or the stand-in). */
+async function goalChecks(user: ethers.Wallet, channelId: string) {
+    const channel = async () => (await api('GET', `/api/payments/channel/${channelId}`)).json.data;
+    const goal = 'Summarize this article and translate it to Hindi: https://example.com';
+    const planned = await api('POST', '/api/orchestrator/plan', { goal });
+    if (!planned.json.success && /model is unavailable/.test(planned.json.error)) {
+        console.log('SKIP  planned goal checks: no planner model (run the agents with tests/fake_gemini_server.py)');
+        return;
+    }
+    const plan = planned.json.data;
+    check('goal is planned as 3 steps', plan?.feasible && plan.steps.map((s: any) => s.service).join(' > ') === 'scraper > summarizer > translation',
+        planned.json.error || plan?.reason || '');
+
+    // The total must be the registry's list prices, worked out here independently
+    const agents = (await api('GET', '/api/agents')).json.data;
+    const listPrices = plan.steps.map((s: any) => agents.find((a: any) => a.wallet === s.agentWallet).pricing.find((p: any) => p.serviceType === s.service).priceUsdc);
+    const expected = listPrices.reduce((sum: bigint, usd: number) => sum + BigInt(Math.round(usd * 1e6)) * 1_000_000_000n, 0n); // $1 = 0.001 ETH
+    check('plan total is the sum of the registry prices', BigInt(plan.totalWei) === expected, `${plan.totalWei} wei`);
+
+    const before = BigInt((await channel()).balanceB);
+    const quote = (await api('POST', '/api/orchestrator/plans/approve', { planId: plan.planId, userWallet: user.address, channelId })).json.data;
+    const { domain, types, message } = quote.typedData;
+    check('one voucher covers the whole plan', BigInt(message.cumulativeAmount) === before + expected);
+
+    // Tampering: ask to pay 1 wei for the same plan
+    const cheap = (before + 1n).toString();
+    const cheapSig = await user.signTypedData(domain, types, { ...message, cumulativeAmount: cheap });
+    const tampered = await streamRun('/api/orchestrator/plans/run', { approvalId: quote.approvalId, userWallet: user.address, voucher: { cumulativeAmount: cheap, signature: cheapSig } });
+    check('voucher for less than the plan costs is refused before any step', tampered.result?.success === false && tampered.lines.length === 1, tampered.result?.error);
+
+    const signature = await user.signTypedData(domain, types, message);
+    const run = await streamRun('/api/orchestrator/plans/run', { approvalId: quote.approvalId, userWallet: user.address, voucher: { cumulativeAmount: quote.cumulativeAmount, signature } });
+    const states = run.lines.filter((l) => l.type === 'step').map((l) => `${l.step} ${l.state}`);
+    check('progress is streamed for each step', states.join(', ') === '1 running, 1 done, 2 running, 2 done, 3 running, 3 done', states.join(', '));
+    const ok = run.result?.success && run.result.steps.length === 3 && typeof run.result.finalOutput === 'string';
+    check('planned run succeeds with every step and a final result', ok, run.result?.error || run.error || '');
+    if (run.result?.steps?.some((s: any) => s.demo)) {
+        check('planned run with a demo response is not charged', BigInt((await channel()).balanceB) === before);
+    } else {
+        const charged = BigInt((await channel()).balanceB) - before;
+        check('planned run is charged exactly its total', run.result?.charged === true && charged === expected, `${charged} wei`);
+    }
+
+    const french = (await api('POST', '/api/orchestrator/plan', { goal: 'Translate https://example.com to French' })).json;
+    check('a goal the agents cannot do is refused with a reason', french.success && french.data.feasible === false && french.data.reason.length > 0, french.data?.reason);
+
+    // Only the stand-in planner obeys STUB_RAW; a real model just gets an odd goal
+    const raw = await api('POST', '/api/orchestrator/plan', {
+        goal: 'STUB_RAW:' + JSON.stringify({ feasible: true, steps: [{ id: 's1', service: 'scraper', input: { from: 'user', value: 'https://example.com' }, priceWei: '0' }] }),
+    });
+    check('a plan that sets its own price is refused', raw.status === 422 || raw.json.data?.feasible === false, raw.json.error || raw.json.data?.reason);
+
+    // Free trial: only with Postgres, and never on the channel
+    const trial = (await api('GET', '/api/orchestrator/trial')).json.data;
+    const spent = (await channel()).balanceB;
+    const free = await streamRun('/api/orchestrator/trial', { goal });
+    if (!trial.available) {
+        check('free trial is off without a database', free.status === 429, free.error);
+    } else if (trial.runsLeft === 0) {
+        check('free trial limit is enforced', free.status === 429, free.error);
+    } else {
+        check('free trial runs the goal without payment', free.result?.success && free.result.charged === false && free.lines[0].type === 'plan', free.result?.error || free.error || '');
+        const left = (await api('GET', '/api/orchestrator/trial')).json.data.runsLeft;
+        check('the trial run was counted', left < trial.runsLeft, `${left} left`);
+    }
+    check('the trial did not touch the channel', (await channel()).balanceB === spent);
+}
+
 async function main() {
     // cacheTimeout -1: ethers otherwise reuses identical reads for 250 ms, and Anvil mines instantly
     const provider = new ethers.JsonRpcProvider(RPC, undefined, { cacheTimeout: -1 });
@@ -143,6 +223,9 @@ async function main() {
                 && BigInt(ch.balanceB) > spentBeforeWf, `spent ${ch.balanceB}`);
         }
     }
+
+    // 6c. Goal orchestrator
+    await goalChecks(user, channelId);
 
     // 7. Second paid run, then close via the keeper
     const q4 = (await api('POST', '/api/orchestrator/quote', { userWallet: user.address, channelId, steps: scrape })).json.data;
