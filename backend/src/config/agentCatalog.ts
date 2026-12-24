@@ -43,3 +43,31 @@ export function payoutAddressFor(serviceType: string, overrides = process.env.SE
     const hash = ethers.keccak256(ethers.toUtf8Bytes(`rogue-capital:agent:${serviceType}`));
     return ethers.getAddress('0x' + hash.slice(-40));
 }
+
+/** What a service takes in and gives back. The planner may only connect compatible kinds. */
+export type DataKind = 'url' | 'text' | 'file';
+
+export interface ServiceCapability {
+    description: string;
+    accepts: DataKind[];
+    produces: DataKind;
+    params?: Record<string, readonly string[]>;
+    /** false: can't be started from a typed goal (pdf_loader needs an uploaded file) */
+    plannable: boolean;
+}
+
+export const TARGET_LANGUAGES = ['Hindi', 'English'] as const;
+export type TargetLanguage = (typeof TARGET_LANGUAGES)[number];
+
+export const SERVICE_CAPABILITIES: Record<string, ServiceCapability> = {
+    scraper: { description: 'Fetches one public web page and extracts its main text.', accepts: ['url'], produces: 'text', plannable: true },
+    summarizer: { description: 'Summarizes text in 3-4 sentences.', accepts: ['text'], produces: 'text', plannable: true },
+    translation: {
+        description: 'Translates text between English and Hindi only.',
+        accepts: ['text'],
+        produces: 'text',
+        params: { targetLanguage: TARGET_LANGUAGES },
+        plannable: true,
+    },
+    pdf_loader: { description: 'Extracts text from an uploaded PDF.', accepts: ['file'], produces: 'text', plannable: false },
+};

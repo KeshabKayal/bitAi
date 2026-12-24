@@ -34,6 +34,7 @@ app.use(express.json({ limit: '1mb' }));
 // Endpoints that spend money (Gemini) or storage (uploads) are rate limited per IP
 app.use('/api/orchestrator/workflow', rateLimit({ windowMs: 60_000, max: 10 }));
 app.use('/api/orchestrator/quote', rateLimit({ windowMs: 60_000, max: 30 }));
+app.use('/api/orchestrator/plan', rateLimit({ windowMs: 60_000, max: 10 }));
 app.use('/api/files', rateLimit({ windowMs: 60_000, max: 5 }));
 
 // Health check
@@ -100,6 +101,7 @@ async function startServer() {
     - GET  /api/agents/:wallet
     - POST /api/agents/register          (admin)
     - POST /api/wallet/:address/fund-channel
+    - POST /api/orchestrator/plan
     - POST /api/orchestrator/quote
     - POST /api/orchestrator/workflow
     - POST /api/payments/settle

@@ -1,7 +1,32 @@
-import { Router } from 'express';
+import { Response, Router } from 'express';
 import { OrchestratorService, VoucherInput, WorkflowStep } from '../services/OrchestratorService';
+import { checkGoal, InvalidPlanError, planGoal } from '../services/PlannerService';
 
 const router = Router();
+
+/** The goal was fine to try, but the model's plan was not valid: 422, nothing run or charged. */
+function planError(res: Response, error: unknown): void {
+    const invalid = error instanceof InvalidPlanError;
+    const message = error instanceof Error ? error.message : 'Planning failed';
+    res.status(invalid ? 422 : 400).json({
+        success: false,
+        error: invalid ? `No valid plan could be made for this goal (${message}). Try rephrasing it.` : message,
+    });
+}
+
+/**
+ * POST /api/orchestrator/plan
+ * Turn a goal into a validated plan over the registered agents. Runs and charges nothing.
+ * Body: { goal }
+ */
+router.post('/plan', async (req, res) => {
+    try {
+        const plan = await planGoal(checkGoal(req.body?.goal));
+        res.json({ success: true, data: plan });
+    } catch (error: unknown) {
+        planError(res, error);
+    }
+});
 
 /**
  * POST /api/orchestrator/quote

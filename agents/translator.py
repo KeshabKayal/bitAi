@@ -5,6 +5,8 @@ from llm_text import message_text
 
 load_dotenv()
 
+SUPPORTED_TARGETS = ("Hindi", "English")
+
 class Translator:
     def __init__(self):
         self._llm = None  # created on first use so the server can start without a key
@@ -19,24 +21,34 @@ class Translator:
             )
         return self._llm
 
-    def execute(self, text):
+    def execute(self, text, target_language=None):
         """
-        Auto-detect language and translate:
-        - Hindi input -> English output
-        - English input -> Hindi output
+        Translate between English and Hindi.
+        - target_language "Hindi" or "English": translate into that language (planned workflows)
+        - None: auto-detect (Hindi/Indian language -> English, English -> Hindi)
         """
-        # Let Gemini detect language and translate accordingly
+        if target_language is not None and target_language not in SUPPORTED_TARGETS:
+            raise ValueError(f"Unsupported target language: {target_language}")
+        if target_language:
+            instruction = (
+                f"Translate the following text into {target_language}. "
+                f"If it is already in {target_language}, return it unchanged. "
+            )
+        else:
+            instruction = (
+                "Detect the language of the following text. "
+                "If it's in Hindi or any Indian language, translate it to English. "
+                "If it's in English, translate it to Hindi. "
+            )
         prompt = (
-            f"Detect the language of the following text. "
-            f"If it's in Hindi or any Indian language, translate it to English. "
-            f"If it's in English, translate it to Hindi. "
-            f"Return only the complete translated text with proper punctuation. "
-            f"Make sure all sentences are complete.\n\n"
-            f"Text: {text}"
+            instruction
+            + "Return only the complete translated text with proper punctuation. "
+            + "Make sure all sentences are complete.\n\n"
+            + f"Text: {text}"
         )
-        
+
         response = self.llm.invoke(prompt)
-        
+
         # Returns structured data for the Orchestrator to handle chaining and payments
         return {
             "output": message_text(response.content),

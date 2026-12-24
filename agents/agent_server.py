@@ -18,8 +18,9 @@ app.config['MAX_CONTENT_LENGTH'] = 15 * 1024 * 1024
 # Import agents
 from llm_text import input_text
 from summarizer import SummarizerAgent
-from translator import Translator
+from translator import SUPPORTED_TARGETS, Translator
 from scraper import ScraperAgent
+from planner import PlannerAgent, validate_request as validate_plan_request
 
 # Try to import PDF loader (may fail if dependencies missing)
 try:
@@ -33,15 +34,16 @@ except Exception as e:
 summarizer = SummarizerAgent()
 translator = Translator()
 scraper = ScraperAgent()
+planner = PlannerAgent()
 
 
 class LLMUnavailable(Exception):
     """Gemini failed (bad/missing key, quota exhausted, model error)."""
 
 
-def run_llm_agent(agent, text):
+def run_llm_agent(fn, *args):
     try:
-        return agent.execute(text)
+        return fn(*args)
     except Exception as e:
         # Log the detail server-side only; it can include request metadata.
         print(f"[AgentServer] Gemini call failed: {e.__class__.__name__}: {str(e)[:300]}")
@@ -50,7 +52,29 @@ def run_llm_agent(agent, text):
 
 @app.route('/health', methods=['GET'])
 def health():
-    return jsonify({"status": "ok", "agents": ["summarizer", "translator", "pdf_loader", "scraper"]})
+    return jsonify({"status": "ok", "agents": ["summarizer", "translator", "pdf_loader", "scraper", "planner"]})
+
+
+@app.route('/plan', methods=['POST'])
+def plan():
+    """
+    Ask Gemini for a plan. Returns the model's raw reply text; the backend validates it.
+    Request body: {"goal": str, "services": [{"type", "description", "accepts", "produces", "params"?}]}
+    """
+    try:
+        goal, services = validate_plan_request(request.get_json(silent=True) or {})
+    except ValueError as e:
+        return jsonify({"success": False, "error": str(e)}), 400
+    try:
+        text = planner.execute(goal, services)
+    except Exception as e:
+        print(f"[AgentServer] Planner call failed: {e.__class__.__name__}: {str(e)[:300]}")
+        return jsonify({
+            "success": False,
+            "error_type": "llm_unavailable",
+            "error": "The AI model is unavailable (Gemini error or quota exhausted)"
+        }), 503
+    return jsonify({"success": True, "text": text})
 
 
 @app.route('/execute', methods=['POST'])
@@ -76,14 +100,23 @@ def execute():
         if service_type in ('summarizer', 'translation'):
             # Request input ({"text": ...}) or the previous step's output in a workflow:
             # a string, the scraper's {"title", "content", ...} or a list of content blocks
+            # Planned workflows send {"data": <text or previous output>, "target_language": ...}
+            target_language = None
+            if isinstance(input_data, dict) and 'target_language' in input_data:
+                target_language = input_data.get('target_language')
+                if service_type != 'translation' or target_language not in SUPPORTED_TARGETS:
+                    return jsonify({"success": False, "error": "Unsupported target language"}), 400
+                input_data = input_data.get('data')
             text = input_text(input_data)
             if not text.strip():
                 return jsonify({
                     "success": False,
                     "error": "No text to process (empty input, or the previous step returned no text)"
                 }), 400
-            agent = summarizer if service_type == 'summarizer' else translator
-            result = run_llm_agent(agent, text)
+            if service_type == 'summarizer':
+                result = run_llm_agent(summarizer.execute, text)
+            else:
+                result = run_llm_agent(translator.execute, text, target_language)
             
         elif service_type == 'pdf_loader':
             if pdf_loader:
